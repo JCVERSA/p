@@ -368,6 +368,19 @@ jobs:
             VERD="SAR $SAR"
             [ "$SAR" = "1:1" ] && VERD="SAR 1:1 copie media3 possible" || VERD="SAR != 1:1 media3 reencode"
             say "L$LID $DOM | ${SZ}o | sync:$SYNC | cle:${KEY:-aucune} | V:${V:-?} | A:${A:-?} | $REM | $VERD"
+            # V4 : TOUTES les variantes de CE lecteur (le owner telecharge
+            # souvent 480p - la premiere variante n est pas la sienne).
+            K=0
+            grep -v '^#' $P.master | grep -v '^[[:space:]]*$' | head -n 6 | while IFS= read -r VL; do
+              K=$((K+1))
+              case "$VL" in http*) VU="$VL" ;; *) VU="$(dirname "$M3U8")/$VL" ;; esac
+              curl -sS -A "$UA" --max-time 15 -e "$PLAYER" "$VU" -o $P.v$K
+              SL=$(grep -v '^#' $P.v$K | grep -v '^[[:space:]]*$' | head -n 1)
+              case "$SL" in http*) SU="$SL" ;; *) SU="$(dirname "$VU")/$SL" ;; esac
+              curl -sS -A "$UA" --max-time 45 -e "$PLAYER" "$SU" -o $P.s$K
+              VV=$(ffprobe -v error -probesize 100M -select_streams v:0 -show_entries stream=codec_name,width,height,sample_aspect_ratio,display_aspect_ratio -of csv=p=0 $P.s$K 2>/dev/null | tr '\n' ' ')
+              say "L$LID variante $K => ${VV:-illeisible} ($(wc -c < $P.s$K)o)"
+            done
           done
             fi
           done
