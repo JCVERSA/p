@@ -106,6 +106,16 @@ def main() -> int:
         print("injection deja presente - rien a faire")
         return 0
 
+    # Page AUTONOME (page2you, 26/11) : le proprietaire a implemente son
+    # propre affichage de version (githubRelease.ts : hero-release-meta,
+    # changelog, badge). Injecter le notre creerait un doublon - on passe.
+    if 'id="hero-release-meta"' in source:
+        print(
+            "page autonome (hero-release-meta present) : l affichage de "
+            "version est deja gere par la page - injection inutile"
+        )
+        return 0
+
     if source.count(SPAN_ANCHOR) != 1:
         print(
             "::error::ancre download-note introuvable ou ambigue dans "

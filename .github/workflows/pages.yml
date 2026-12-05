@@ -2,16 +2,16 @@ name: NoVaY Pages
 
 # Page officielle de telechargement de NoVaY.
 #
-# La page est CONCUE ET MAINTENUE par l owner dans JCVERSA/novay-page-0
-# (source de verite). Ce workflow la clone, y injecte la version
+# La page est CONCUE ET MAINTENUE par l owner - repo Nandemo123/page2you
+# depuis le 26/11 (source de verite). Ce workflow la clone, y injecte la version
 # automatique (derniere release via l API GitHub, au chargement dans
 # le navigateur), la construit (Vite) et la publie sur
 # jcversa.github.io/p/ - l adresse officielle, celle des QR codes
 # deja partages.
 #
 # Le token de la session Arena peut pousser sur p mais pas sur
-# novay-page-0 : d ou cette topologie. Mise a jour de la page :
-#   - chaque nuit (cron 03:00 UTC) les changements de novay-page-0
+# ce repo externe : d ou cette topologie. Mise a jour de la page :
+#   - chaque nuit (cron 03:00 UTC) les changements de page2you
 #     sont repris automatiquement ;
 #   - immediatement via le bouton "Run workflow" (onglet Actions) ;
 #   - a chaque commit p touchant ce workflow ou le script d injection.
@@ -38,17 +38,17 @@ concurrency:
 
 jobs:
   build:
-    name: Build de la page (novay-page-0)
+    name: Build de la page (page2you)
     runs-on: ubuntu-24.04  # epingle : ubuntu-24.04, pas ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Recuperation de la page (novay-page-0)
+      - name: Recuperation de la page (page2you)
         run: |
           set -e
           rm -rf page
-          git clone --depth 5 https://github.com/JCVERSA/novay-page-0.git page
+          git clone --depth 5 https://github.com/Nandemo123/page2you.git page
           echo "::notice::novay-page @ $(cd page && git rev-parse --short HEAD)"
           # Journal des commits pris en compte (visibilite sur ce qui est
           # deploye - un seul clone depth 5 suffit pour l information).
@@ -57,7 +57,10 @@ jobs:
           done
 
       # Injecte le span + le script de version dans index.html AVANT
-      # le build. Echoue bruyamment si novay-page-0 a change de structure.
+      # le build, UNIQUEMENT si la page n affiche pas deja la version
+      # elle-meme (page2you est autonome : githubRelease.ts gere version,
+      # changelog et badge). Echoue bruyamment si la page a change de
+      # structure sans etre autonome.
       - name: Injection de la version automatique
         run: python3 .github/scripts/inject_release_meta.py page/index.html
 
@@ -100,10 +103,20 @@ jobs:
             echo "::error::Aucun lien APK permanent dans la page construite"
             exit 1
           fi
-          grep -q 'id="novay-release-meta"' page/dist/index.html || {
-            echo "::error::span de version absent du build - injection perdue"; exit 1; }
-          grep -q "api.github.com/repos/JCVERSA/p/releases/latest" page/dist/index.html || {
-            echo "::error::script de version absent du build"; exit 1; }
+          # Deux generations de pages coexistent :
+          #  - anciennes (novay-page, novay-page-0) : version injectee par
+          #    le workflow -> id novay-release-meta + script inline ;
+          #  - page2you (26/11) : systeme AUTONOME concu par l owner
+          #    (githubRelease.ts) -> id hero-release-meta + API dans le
+          #    bundle JS. L un ou l autre doit etre present.
+          if ! grep -q 'id="novay-release-meta"' page/dist/index.html \
+             && ! grep -q 'id="hero-release-meta"' page/dist/index.html; then
+            echo "::error::Aucun mecanisme de version present (ni injection ni systeme autonome de la page)"
+            exit 1
+          fi
+          grep -rq "api.github.com/repos/JCVERSA/p/releases" page/dist/ || {
+            echo "::error::l API GitHub de release est absente du build (HTML et JS)";
+            exit 1; }
           # Aucune reference absolue ne doit pointer hors du sous-chemin /p/
           # (sinon 404 -> page sans styles). src="/..." et href="/..." sont
           # concernes ; tout ce qui commence par /p/ (ou http, //, #, data:)
