@@ -367,9 +367,8 @@ def probe_voiranime_homes():
     st, body, _ = get(VAH + "/sitemap.xml")
     text = body.decode("utf-8", "replace") if st == 200 else ""
     urls = text.count("<loc>")
-    say(f"D3 sitemap.xml: HTTP {st}, {urls} entrees, {len(body) // 1024} Ko")
-    st, body, _ = get(VAH + "/robots.txt")
-    say("D3 robots.txt: HTTP " + str(st) + ", " + repr(body.decode("utf-8", "replace").strip()[:120]))
+    st2, body2, _ = get(VAH + "/robots.txt")
+    say(f"D3 sitemap: HTTP {st}, {urls} entrees | robots: HTTP {st2}")
 
     # D4 : page categorie (l autre repli : cataloge pagine, cache local)
     st, body, _ = get(VAH + "/manga-streaming-1/")
@@ -382,11 +381,10 @@ def probe_voiranime_homes():
     # d embeds par episode (attributs data, iframes, scripts ajax).
     st, body, _ = get(VAH + "/index.php?newsid=1499021")
     text = body.decode("utf-8", "replace") if st == 200 else ""
-    say(f"D5 fiche Black Clover s2: HTTP {st}, {len(text) // 1024} Ko")
+    frames = re.findall(r"<iframe[^>]+src=[\"']([^\"']+)[\"']", text)
+    say(f"D5 fiche Black Clover s2: HTTP {st}, {len(text) // 1024} Ko, iframes: {[f[:60] for f in frames[:3]] or 'AUCUNE'}")
     if st != 200:
         return
-    frames = re.findall(r"<iframe[^>]+src=[\"']([^\"']+)[\"']", text)
-    say(f"D5 iframes: {[f[:90] for f in frames[:4]] or 'AUCUNE'}")
     allurls = re.findall(r"https?://[^\s\"'<>]+", text)
     host_hits = {}
     for u in allurls:
@@ -396,30 +394,15 @@ def probe_voiranime_homes():
     if host_hits:
         parts = [f"{h}: {sorted(v)[:2]}" for h, v in host_hits.items()]
         say(f"D5 urls hebergeurs: {' | '.join(parts)}")
-    datas = re.findall(r"data-(?:embed|src|player|url|file|video|episode|lang)[a-z-]*=[\"']([^\"']+)[\"']", text, re.I)
-    if datas:
-        say(f"D5 data-*: {[d[:90] for d in datas[:6]]}")
-    ends = [u for u in re.findall(r"[\"']((?:https?:)?//[^\"']{10,200})[\"']", text)
-            if re.search(r"ajax|api|player|embed|stream", u, re.I)]
-    if ends:
-        uniq = sorted(set(e[:90] for e in ends))[:6]
-        say(f"D5 endpoints: {uniq}")
-    eps = re.findall(r"<(?:button|a|li|div)[^>]*(?:onclick|data-ep|data-episode|data-idx)[^>]*>", text)
-    if eps:
-        say(f"D5 elements episode: {[e[:110] for e in eps[:4]]}")
     # scripts inline autour des episodes (noms de fonctions, appels)
-    scripts = re.findall(r"<script[^>]*>(.*?)</script>", text, re.S)
-    for sc in scripts:
-        if "episode" in sc.lower() and len(sc) > 50:
-            head = " ".join(sc.strip().split())[:200]
-            say(f"D5 script episode: {head}")
-            break
 
     # D6 : mecanique JS de resolution du lecteur (la fiche n a NI iframe
     # NI url d hebergeur : le player est resolu au clic). On liste les
     # scripts externes, les tetes des scripts inline porteurs, le contexte
     # HTML brut autour du premier bouton d episode, et les appels
-    # engine/ajax du DLE.
+    # engine/ajax du DLE. (Sorties compactes : le plafond d annotations
+    # est ~10 et D tourne en tete de sonde.)
+    scripts = re.findall(r"<script[^>]*>(.*?)</script>", text, re.S)
     srcs = re.findall(r'<script[^>]+src=["\']([^"\']+)["\']', text)
     say(f"D6 scripts externes: {srcs[:8]}")
     for sc in scripts:
