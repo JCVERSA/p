@@ -23,6 +23,15 @@ que le VPS du bot, contrairement au sandbox) :
   C. nakanime.tv (miroir anime-sama) - API XOR (nkapiv1), client deja
      present dans le bot : verifie que le miroir repond toujours.
 
+  D. voiranime.homes - le domaine successeur fourni par l owner (le .to
+     est mort). Meme marque, meme catalogue, VF+VOSTFR, lecteurs vidzy/
+     luluvdo (deja geres par notre extracteur) - mais le moteur a change
+     (WordPress > DLE) : nouveau parseur obligatoire. Le module de
+     recherche DLE est CASSE cote serveur (MySQL FULLTEXT manquant,
+     constate via la plateforme) : on evalue les voies de repli
+     (sitemap, pages categorie) et on capture le HTML brut de la fiche
+     pour reverse-engineerer la resolution des embeds par episode.
+
 Sortie : lignes "VERDICT ..." (le job CI les publie en annotations).
 Outil de diagnostic : les donnees valent succes, exit 0 TOUJOURS.
 """
@@ -329,8 +338,82 @@ def probe_nakanime():
         say(f"C1 recherche XOR: dechiffrement/JSON KO ({e}); prefix: {clear[:60]!r}")
 
 
+# ---------------------------------------------------------------------------
+# D. voiranime.homes (successeur du .to, moteur DLE)
+# ---------------------------------------------------------------------------
+
+VAH = "https://voiranime.homes"
+
+
+def probe_voiranime_homes():
+    say("D. voiranime.homes (successeur DLE du .to mort)")
+    # D1 : le site repond-il ?
+    st, body, _ = get(VAH + "/")
+    say(f"D1 accueil: HTTP {st}, {len(body) // 1024} Ko")
+    if st != 200:
+        return
+
+    # D2 : le module de recherche DLE (casse FULLTEXT constate depuis la
+    # plateforme) - on documente le verdict depuis une IP datacenter.
+    st, body, _ = get(VAH + "/index.php?do=search&subaction=search&story=black+clover")
+    text = body.decode("utf-8", "replace")
+    if "Can't find FULLTEXT index" in text or "MySQL error" in text:
+        say("D2 recherche DLE: CASSEE cote serveur (MySQL FULLTEXT) - repli necessaire")
+    else:
+        n = text.count("newsid=")
+        say(f"D2 recherche DLE: HTTP {st}, {n} resultats (recherche peut-etre fonctionnelle)")
+
+    # D3 : sitemap (voie de repli pour la recherche locale) + robots
+    st, body, _ = get(VAH + "/sitemap.xml")
+    text = body.decode("utf-8", "replace") if st == 200 else ""
+    urls = text.count("<loc>")
+    say(f"D3 sitemap.xml: HTTP {st}, {urls} entrees, {len(body) // 1024} Ko")
+    st, body, _ = get(VAH + "/robots.txt")
+    say("D3 robots.txt: HTTP " + str(st) + ", " + repr(body.decode("utf-8", "replace").strip()[:120]))
+
+    # D4 : page categorie (l autre repli : cataloge pagine, cache local)
+    st, body, _ = get(VAH + "/manga-streaming-1/")
+    text = body.decode("utf-8", "replace") if st == 200 else ""
+    cards = len(re.findall(r"newsid=(\d+)", text))
+    pages = sorted(set(re.findall(r"manga-streaming-1/page/(\d+)/", text)))
+    say(f"D4 categorie series: HTTP {st}, {cards} cartes sur la page 1, pagination: {pages[-3:] or 'aucune'}")
+
+    # D5 : HTML brut de la fiche - reverse-engineering de la resolution
+    # d embeds par episode (attributs data, iframes, scripts ajax).
+    st, body, _ = get(VAH + "/index.php?newsid=1499021")
+    text = body.decode("utf-8", "replace") if st == 200 else ""
+    say(f"D5 fiche Black Clover s2: HTTP {st}, {len(text) // 1024} Ko")
+    if st != 200:
+        return
+    frames = re.findall(r"<iframe[^>]+src=[\"']([^\"']+)[\"']", text)
+    say(f"D5 iframes: {[f[:90] for f in frames[:4]] or 'AUCUNE'}")
+    allurls = re.findall(r"https?://[^\s\"'<>]+", text)
+    for host in ("vidzy", "luluv", "filemoon", "sibnet", "uqload", "m3u8"):
+        hits = [u for u in allurls if host in u.lower()]
+        if hits:
+            say(f"D5 urls {host}: {sorted(set(h[:90] for h in hits))[:3]}")
+    datas = re.findall(r"data-(?:embed|src|player|url|file|video|episode|lang)[a-z-]*=[\"']([^\"']+)[\"']", text, re.I)
+    if datas:
+        say(f"D5 data-*: {[d[:90] for d in datas[:6]]}")
+    ends = [u for u in re.findall(r"[\"']((?:https?:)?//[^\"']{10,200})[\"']", text)
+            if re.search(r"ajax|api|player|embed|stream", u, re.I)]
+    if ends:
+        uniq = sorted(set(e[:90] for e in ends))[:6]
+        say(f"D5 endpoints: {uniq}")
+    eps = re.findall(r"<(?:button|a|li|div)[^>]*(?:onclick|data-ep|data-episode|data-idx)[^>]*>", text)
+    if eps:
+        say(f"D5 elements episode: {[e[:110] for e in eps[:4]]}")
+    # scripts inline autour des episodes (noms de fonctions, appels)
+    scripts = re.findall(r"<script[^>]*>(.*?)</script>", text, re.S)
+    for sc in scripts:
+        if "episode" in sc.lower() and len(sc) > 50:
+            head = " ".join(sc.strip().split())[:200]
+            say(f"D5 script episode: {head}")
+            break
+
+
 if __name__ == "__main__":
-    for probe in (probe_franime, probe_sama, probe_nakanime):
+    for probe in (probe_franime, probe_sama, probe_nakanime, probe_voiranime_homes):
         try:
             probe()
         except Exception as e:
