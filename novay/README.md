@@ -197,6 +197,30 @@ anti-Cloudflare.
     plus après (jusqu'à 60 s de temps mort supprimés par épisode). Le
     toast final dit ce qui s'est passé : « copie directe » ou
     « réencodage H.264 » — diagnostic honnête sur l'appareil.
+- **V3.5** (livré) : **remuxeur TS → MP4 maison — la vraie copie pure**.
+  - Retour owner : l'optimisation V3.4.1 prend 10-15 min par épisode.
+    Diagnostic par sonde CI sur un VRAI segment (chaîne complète saison →
+    jeton → lecteur → m3u8 → segment, ffprobe) : le 480p d'anime-sama
+    déclare un **SAR 640:639** (h264 852x480 affiché, 864 codé, AAC LC
+    44100). Or media3 Transformer REFUSE de copier un flux à pixels non
+    carrés (garde-fou `pixelWidthHeightRatio != 1` → réencodage, toutes
+    versions vérifiées jusqu'à 1.11.1) → 10-15 min de réencodage et une
+    perte de qualité. Le 1080p (SAR 1:1) copiait bien : d'où
+    l'asymétrie constatée.
+  - `NovayTsRemuxer` + `TsDemuxer` + `Mp4Muxer` + `AvcSps` (PUR Kotlin,
+    testés JVM) : copie bit à bit des flux, SAR écrit dans la boîte
+    **pasp** (ce que ffmpeg fait pour le bot — son MP4 se lisait
+    parfaitement), **réparation des discontinuités d'horloge** entre
+    segments HLS (chaque segment redémarre ses PTS — décalage par piste
+    pour une durée continue), index complet (stts/stss/stsz/stco + ctts
+    si B-frames), avcC reconstruit du SPS/PPS, esds de l'ADTS.
+    **Quelques secondes par épisode.**
+  - Chaîne : remux maison → repli media3 (HEVC : réencodage matériel
+    H.264, le parseur maison ne lit que le H.264) → repli .ts (V2.9.3).
+    Anti-perte inchangé : le .ts n'est jamais supprimé sans MP4 valide
+    publié (taille ≥ 25 % de l'entrée, `Mp4ExportPolicy`).
+  - Tests JVM sur des flux synthétiques calqués sur le vrai 480p (SPS
+    852x480 + SAR 640:639, discontinuités, ADTS, vitesse).
 - **V3.1** : autres catalogues (multi-sources).
 
 La sonde réseau CI (job « Sonde anime-sama », push avec `[probe]` dans le

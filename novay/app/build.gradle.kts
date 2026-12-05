@@ -18,8 +18,8 @@ android {
     targetSdk = 36
     // Audit C-01 : versionning reel. Compteur simple, +1 a chaque
     // livraison installee par l owner (V3.3.0 = 37e livraison).
-    versionCode = 39
-    versionName = "3.4.1"
+    versionCode = 40
+    versionName = "3.5.0"
 
     // V2.9.6 : libVLC retire — l APK n embarque plus de natives lourdes ;
     // la propriete -PnovayAbi (arm32 / arm64 / les deux) reste disponible

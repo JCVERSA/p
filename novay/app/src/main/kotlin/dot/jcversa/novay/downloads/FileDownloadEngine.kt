@@ -314,20 +314,36 @@ object FileDownloadEngine {
             val input = File(dir, "optimize_in.ts")
             val output = File(dir, "optimize_out.mp4")
             copyPublishedToFile(context, task.meta.localUri!!, input)
-            // V3.4.1 : le badge codec (persisté au téléchargement) décide
-            // copie pure vs réencodage — HEVC seul demande H.264. Une
-            // source H.264 est COPIÉE : rapide, zéro perte.
-            val transcode = Mp4ExportPolicy.shouldTranscodeToH264(task.meta.videoCodec)
-            val outcome = runCatching {
-                NovayExport.exportToMp4(context, input, output, transcode) { p ->
+            // V3.5 : remux maison d'abord (copie bit à bit, SAR non carré
+            // OK, quelques secondes) — V3.4.1 (badge/sonde) en repli.
+            val remux = runCatching {
+                NovayTsRemuxer.remux(input, output) { p ->
                     onExportProgress(task, p)
                 }
             }.getOrNull()
-            if (outcome != null && outcome.success && Mp4ExportPolicy.acceptableOutputSize(
-                    output.length(), input.length()
-                )
-            ) {
-                transmuxed = outcome.transmuxed
+            var outputReady = remux != null && Mp4ExportPolicy.acceptableOutputSize(
+                output.length(), input.length()
+            )
+            var newCodec: String? = null
+            if (!outputReady) {
+                output.delete()
+                val transcode = Mp4ExportPolicy.shouldTranscodeToH264(task.meta.videoCodec)
+                val outcome = runCatching {
+                    NovayExport.exportToMp4(context, input, output, transcode) { p ->
+                        onExportProgress(task, p)
+                    }
+                }.getOrNull()
+                outputReady = outcome != null && outcome.success &&
+                    Mp4ExportPolicy.acceptableOutputSize(output.length(), input.length())
+                if (outputReady) {
+                    transmuxed = outcome!!.transmuxed
+                    newCodec = if (transcode) "H.264" else task.meta.videoCodec
+                }
+            } else {
+                transmuxed = true
+                newCodec = remux!!.codecLabel
+            }
+            if (outputReady) {
                 val baseName = Mp4ExportPolicy.targetMp4Name(task.meta.fileName!!)!!
                 val oldUri = task.meta.localUri
                 // Publication du MP4 AVANT toute suppression du .ts : un
@@ -336,16 +352,14 @@ object FileDownloadEngine {
                 task.meta = task.meta.copy(
                     localUri = uri.toString(),
                     fileName = displayNameOf(context, uri, baseName),
-                    // Copie pure → codec inchangé (badge exact) ;
-                    // réencodage → H.264 par construction. V3.4.1 : plus
-                    // de sonde après export (temps mort supprimé).
-                    videoCodec = if (transcode) "H.264" else task.meta.videoCodec
+                    videoCodec = newCodec ?: task.meta.videoCodec
                 )
                 persist()
                 success = true
                 oldUri?.let { runCatching { deletePublished(context, it) } }
             } else {
                 // Export échoué ou douteux : on garde le .ts (aucune perte).
+                output.delete()
                 task.optimizeFailed = true
             }
         } catch (t: Throwable) {
@@ -570,53 +584,64 @@ object FileDownloadEngine {
             }
         }
 
-        // V2.9.3 — PUBLICATION SANS TRANSFORMATION… puis V3.4 : le TS
-        // assemblé est d'abord REMUXÉ en MP4 par media3 Transformer
-        // (bibliothèque officielle, 100 % Java — aucun binaire natif :
-        // le problème ffmpeg de V2.9.2 ne peut pas revenir). Constat
-        // owner 05/12 : le .ts brut laguait dans VLC alors que le même
-        // H.264 en MP4 (fichier du bot) se lisait parfaitement — le
-        // conteneur était en cause (pas d'index, horloge PCR par segment).
-        // V3.4.1 : la sonde passe AVANT l'export — son verdict (H.264 /
-        // HEVC) décide copie pure vs réencodage, et sert de badge ; plus
-        // AUCUNE sonde après (temps mort supprimé). fMP4 (init.bin) :
-        // déjà MP4, publié directement, sonde seule.
-        // Échec d'export → repli V2.9.3 : le .ts est publié TEL QUEL —
-        // aucune perte, jamais.
+        // V3.5 : chaîne de publication TS → MP4.
+        //   1. REMUX MAISON (NovayTsRemuxer) : copie bit à bit, SAR non
+        //      carré écrit via pasp (ce que media3 refuse de copier —
+        //      d'où les 10-15 min de réencodage constatées). Quelques
+        //      secondes par épisode, zéro perte — comme le fichier du
+        //      bot, qui se lisait parfaitement.
+        //   2. Repli media3 Transformer (V3.4.1) : HEVC → réencodage
+        //      matériel H.264 (le remuxeur maison ne lit que le H.264).
+        //   3. Repli V2.9.3 : le .ts est publié TEL QUEL — aucune perte,
+        //      jamais.
+        // fMP4 (init.bin) : déjà MP4, publié directement, sonde seule.
         var toPublish = combined
         var extension = if (File(dir, "init.bin").exists()) "mp4" else "ts"
         var codecLabel: String? = null
         if (extension == "ts") {
-            // Sonde d'abord : H.264 → copie garantie ; HEVC → réencodage
-            // (seul cas où demander H.264 en sortie a un sens).
-            codecLabel = probeIsolated(context, combined)
             val mp4 = File(dir, "combined.mp4")
             task.optimizeFailed = false
             task.exportProgress = 0
             notifyUpdate()
-            val outcome = runCatching {
-                NovayExport.exportToMp4(
-                    context,
-                    combined,
-                    mp4,
-                    transcodeToH264 = Mp4ExportPolicy.shouldTranscodeToH264(codecLabel)
-                ) { p ->
+            val remux = runCatching {
+                NovayTsRemuxer.remux(combined, mp4) { p ->
                     onExportProgress(task, p)
                 }
             }.getOrNull()
-            if (outcome != null && outcome.success && Mp4ExportPolicy.acceptableOutputSize(
+            if (remux != null && Mp4ExportPolicy.acceptableOutputSize(
                     mp4.length(), combined.length()
                 )
             ) {
                 toPublish = mp4
                 extension = "mp4"
-                // Réencodage demandé = H.264 par construction ; copie
-                // pure = codec inchangé, le badge sonde reste exact.
-                if (codecLabel == "HEVC") codecLabel = "H.264"
+                codecLabel = remux.codecLabel
             } else {
-                // Repli honnête : l'épisode part en .ts (comportement
-                // V2.9.3) — Transformer n'a pas livré un fichier sûr.
                 mp4.delete()
+                // Repli media3 : sonde d'abord (H.264 → copie garantie ;
+                // HEVC → réencodage, seul cas où demander H.264 a un sens).
+                codecLabel = probeIsolated(context, combined)
+                val outcome = runCatching {
+                    NovayExport.exportToMp4(
+                        context,
+                        combined,
+                        mp4,
+                        transcodeToH264 = Mp4ExportPolicy.shouldTranscodeToH264(codecLabel)
+                    ) { p ->
+                        onExportProgress(task, p)
+                    }
+                }.getOrNull()
+                if (outcome != null && outcome.success && Mp4ExportPolicy.acceptableOutputSize(
+                        mp4.length(), combined.length()
+                    )
+                ) {
+                    toPublish = mp4
+                    extension = "mp4"
+                    if (codecLabel == "HEVC") codecLabel = "H.264"
+                } else {
+                    // Repli honnête : l'épisode part en .ts (comportement
+                    // V2.9.3) — Transformer n'a pas livré un fichier sûr.
+                    mp4.delete()
+                }
             }
             task.exportProgress = -1
             notifyUpdate()
