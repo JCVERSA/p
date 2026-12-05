@@ -88,14 +88,18 @@ object Mp4Muxer {
 
         fun finish(video: VideoTrack, audio: AudioTrack?, movieDuration90k: Long) {
             val o = out ?: throw IOException("start() manquant")
-            val mdatSize = position - mdatStart
+            val mdatPayload = position - mdatStart
+            // Spec MP4 : la taille étendue 64 bits est la taille TOTALE
+            // de la boîte (les 16 octets d'en-tête compris) — pas la
+            // seule charge utile.
+            val mdatTotal = mdatPayload + 16
             val moov = moov(video, audio, movieDuration90k)
             o.flush()
             o.close()
             out = null
             RandomAccessFile(file, "rw").use { raf ->
                 raf.seek(mdatSizeOffset)
-                raf.write(longBytes(mdatSize))
+                raf.write(longBytes(mdatTotal))
                 raf.seek(position)
                 raf.write(moov)
             }

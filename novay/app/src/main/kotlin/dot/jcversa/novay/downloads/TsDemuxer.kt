@@ -307,15 +307,23 @@ object TsDemuxer {
         var framePts = pts
         val n = payload.size
         while (i + 7 <= n) {
-            if (payload[i].toInt() != 0xFF || (payload[i + 1].toInt() and 0xF0) != 0xF0) {
+            // NB : un Byte Kotlin 0xFF vaut -1 en Int — TOUJOURS masquer
+            // and 0xFF avant de comparer des octets (bug V3.5 : la
+            // synchronisation ADTS ne matchait jamais).
+            if ((payload[i].toInt() and 0xFF) != 0xFF ||
+                (payload[i + 1].toInt() and 0xF0) != 0xF0
+            ) {
                 i++
                 continue
             }
-            val profile = (payload[i + 2].toInt() shr 6 and 0x3) + 1
-            val freqIndex = (payload[i + 2].toInt() shr 2) and 0xF
-            val channels = ((payload[i + 2].toInt() and 0x1) shl 2) or
-                (payload[i + 3].toInt() shr 6 and 0x3)
-            val frameLen = ((payload[i + 3].toInt() and 0x3) shl 11) or
+            val b2 = payload[i + 2].toInt() and 0xFF
+            val b3 = payload[i + 3].toInt() and 0xFF
+            val profile = (b2 shr 6 and 0x3) + 1
+            val freqIndex = (b2 shr 2) and 0xF
+            // channel_configuration : 2 bits hauts en fin d'octet 2,
+            // 1 bit bas au bit 7 de l'octet 3.
+            val channels = ((b2 and 0x3) shl 1) or ((b3 shr 7) and 0x1)
+            val frameLen = ((b3 and 0x3) shl 11) or
                 ((payload[i + 4].toInt() and 0xFF) shl 3) or
                 ((payload[i + 5].toInt() and 0xE0) shr 5)
             val headerLen = if ((payload[i + 1].toInt() and 0x1) == 0) 9 else 7
