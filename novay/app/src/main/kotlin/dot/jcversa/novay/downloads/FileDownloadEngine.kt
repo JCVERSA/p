@@ -28,6 +28,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import okhttp3.OkHttpClient
@@ -43,14 +44,17 @@ import java.util.concurrent.TimeUnit
  * Moteur de téléchargement FICHIER (V2.5 « novabox », design du bot) :
  * les épisodes finissent en VRAIS MP4 dans Download/NoVaY/ du téléphone —
  * visibles dans Fichiers, la galerie, VLC — et se lisent dans l'app
- * depuis ces fichiers.
+ * depuis ces fichiers. Depuis V3.4 c'est VRAI pour le HLS TS aussi :
+ * le flux assemblé est remuxé en MP4 (media3 Transformer) à la
+ * publication — index, seek exact, lecture fluide partout.
  *
  * Chaîne (comme le bot) :
  *  1. playlist de la variante choisie (résolution du user) ;
  *  2. segments téléchargés un par un (reprise à l'octet près via
  *     segmentsDone persisté + fichiers temporaires) ;
- *  3. assemblage + publication DIRECTE sans transformation (V2.9.3 :
- *     .ts pour le HLS TS, .mp4 pour le HLS fMP4) + sonde codec isolée ;
+ *  3. assemblage + REMUX TS → MP4 (V3.4, media3 Transformer — index,
+ *     lecture fluide partout ; repli .ts tel quel si l'export échoue,
+ *     jamais de perte) + sonde codec isolée ;
  *  4. publication : MediaStore.Downloads (Android 10+, sans permission)
  *     ou Download/NoVaY/ classique (Android 7-9, permission stockage).
  *
@@ -71,7 +75,15 @@ object FileDownloadEngine {
         var bytesTotal: Long = 0L,
         var segmentsDone: Int = 0,
         var segmentCount: Int = 0,
-        var error: String? = null
+        var error: String? = null,
+        /**
+         * V3.4 : progression (0..100) de l'export MP4 en cours — remux
+         * après téléchargement OU optimisation d'un épisode déjà publié.
+         * -1 = aucune exportation en cours. NON persisté (transitoire).
+         */
+        var exportProgress: Int = -1,
+        /** V3.4 : la dernière optimisation a échoué (message d'UI). Transitoire. */
+        var optimizeFailed: Boolean = false
     ) {
         val isCompleted: Boolean get() = state == State.DONE
         val isFailed: Boolean get() = state == State.FAILED
@@ -260,6 +272,105 @@ object FileDownloadEngine {
         tasksInternal.add(task)
         persist()
         pump()
+    }
+
+    // ── V3.4 : optimisation MP4 des épisodes déjà publiés en .ts ────────
+
+    /** Fin d'optimisation signalée à l'UI (toast de l'écran). */
+    @Volatile var onOptimizeResult: ((id: String, success: Boolean) -> Unit)? = null
+
+    /** Les optimisations sont sérialisées : une seule à la fois. */
+    private val optimizeMutex = kotlinx.coroutines.sync.Mutex()
+
+    /**
+     * V3.4 : convertit un épisode DÉJÀ téléchargé (.ts) en MP4 — le
+     * bouton « Optimiser » de l'écran Téléchargements. Sécurité : le
+     * .ts n'est supprimé qu'APRÈS la publication réussie du MP4 validé ;
+     * au moindre échec l'épisode original reste en .ts, intact.
+     */
+    fun optimize(context: Context, id: String) {
+        init(context)
+        val task = find(id) ?: return
+        if (task.state != State.DONE) return
+        if (task.meta.isScan) return
+        if (task.meta.localUri.isNullOrBlank()) return
+        if (Mp4ExportPolicy.targetMp4Name(task.meta.fileName ?: "") == null) return
+        if (task.exportProgress >= 0) return
+        scope.launch {
+            optimizeMutex.withLock { optimizeLocked(context, task) }
+        }
+    }
+
+    private suspend fun optimizeLocked(context: Context, task: Task) {
+        task.optimizeFailed = false
+        task.exportProgress = 0
+        notifyUpdate()
+        val dir = tempDir(context, task.id)
+        var success = false
+        try {
+            dir.mkdirs()
+            val input = File(dir, "optimize_in.ts")
+            val output = File(dir, "optimize_out.mp4")
+            copyPublishedToFile(context, task.meta.localUri!!, input)
+            val exported = runCatching {
+                NovayExport.exportToMp4(context, input, output) { p ->
+                    onExportProgress(task, p)
+                }
+            }.getOrDefault(false)
+            if (exported && Mp4ExportPolicy.acceptableOutputSize(
+                    output.length(), input.length()
+                )
+            ) {
+                val baseName = Mp4ExportPolicy.targetMp4Name(task.meta.fileName!!)!!
+                val oldUri = task.meta.localUri
+                // Publication du MP4 AVANT toute suppression du .ts : un
+                // échec d'écriture laisse l'épisode original intact.
+                val uri = writePublishedFile(context, output, baseName)
+                task.meta = task.meta.copy(
+                    localUri = uri.toString(),
+                    fileName = displayNameOf(context, uri, baseName),
+                    // H.264 par construction (demandé à Transformer) ;
+                    // la sonde affine le badge si elle répond.
+                    videoCodec = probeIsolated(context, output) ?: "H.264"
+                )
+                persist()
+                success = true
+                oldUri?.let { runCatching { deletePublished(context, it) } }
+            } else {
+                // Export échoué ou douteux : on garde le .ts (aucune perte).
+                task.optimizeFailed = true
+            }
+        } catch (t: Throwable) {
+            task.optimizeFailed = true
+        } finally {
+            task.exportProgress = -1
+            persist()
+            notifyUpdate()
+            runCatching { dir.deleteRecursively() }
+            onOptimizeResult?.invoke(task.id, success)
+        }
+    }
+
+    /** Copie un fichier publié (file:// ou content://) vers un fichier local. */
+    private fun copyPublishedToFile(context: Context, uriString: String, target: File) {
+        val uri = android.net.Uri.parse(uriString)
+        val stream = if (uri.scheme == "file") {
+            File(uri.path ?: throw IOException("Fichier publié illisible")).inputStream()
+        } else {
+            context.contentResolver.openInputStream(uri)
+                ?: throw IOException("Fichier publié illisible (content)")
+        }
+        stream.use { input ->
+            FileOutputStream(target).use { output -> input.copyTo(output) }
+        }
+    }
+
+    /** Progression d'un export MP4 : notifie l'UI par pas d'au moins 4 %. */
+    private fun onExportProgress(task: Task, percent: Int) {
+        val p = percent.coerceIn(0, 100)
+        val previous = task.exportProgress
+        task.exportProgress = p
+        if (p >= 100 || p - previous >= 4) notifyUpdate()
     }
 
     // ── La boucle ────────────────────────────────────────────────────────
@@ -451,21 +562,49 @@ object FileDownloadEngine {
             }
         }
 
-        // V2.9.3 — PUBLICATION DIRECTE, SANS AUCUNE TRANSFORMATION. Le
-        // flux assemblé (init éventuel + segments dans l'ordre du serveur)
-        // est publié TEL QUEL : « .ts » pour le HLS TS — la forme validée
-        // par l'owner (fluide partout : VLC téléphone et PC, lecteur
-        // intégré) — et « .mp4 » pour le HLS fMP4 (conteneur déjà MP4).
-        // ffmpeg a été retiré : son binaire arm32 ne chargeait pas sur
-        // l'appareil, et le repli maison MediaMuxer produisait des MP4
-        // défectueux (lag + coupures de son, téléphone ET PC). Zéro
-        // transformation = zéro défaut introduit par nous.
-        val extension = if (File(dir, "init.bin").exists()) "mp4" else "ts"
+        // V2.9.3 — PUBLICATION SANS TRANSFORMATION… puis V3.4 : le TS
+        // assemblé est d'abord REMUXÉ en MP4 par media3 Transformer
+        // (bibliothèque officielle, 100 % Java — aucun binaire natif :
+        // le problème ffmpeg de V2.9.2 ne peut pas revenir). Constat
+        // owner 05/12 : le .ts brut laguait dans VLC alors que le même
+        // H.264 en MP4 (fichier du bot) se lisait parfaitement — le
+        // conteneur était en cause (pas d'index, horloge PCR par segment).
+        // Le remux COPIE les samples sans réencoder : qualité identique,
+        // seek exact, lecture fluide (VLC téléphone/PC, galerie, app).
+        // fMP4 (init.bin) : déjà MP4, publié directement comme avant.
+        // Échec d'export → repli V2.9.3 : le .ts est publié TEL QUEL —
+        // aucune perte, jamais.
+        var toPublish = combined
+        var extension = if (File(dir, "init.bin").exists()) "mp4" else "ts"
+        if (extension == "ts") {
+            val mp4 = File(dir, "combined.mp4")
+            task.optimizeFailed = false
+            task.exportProgress = 0
+            notifyUpdate()
+            val exported = runCatching {
+                NovayExport.exportToMp4(context, combined, mp4) { p ->
+                    onExportProgress(task, p)
+                }
+            }.getOrDefault(false)
+            if (exported && Mp4ExportPolicy.acceptableOutputSize(
+                    mp4.length(), combined.length()
+                )
+            ) {
+                toPublish = mp4
+                extension = "mp4"
+            } else {
+                // Repli honnête : l'épisode part en .ts (comportement
+                // V2.9.3) — Transformer n'a pas livré un fichier sûr.
+                mp4.delete()
+            }
+            task.exportProgress = -1
+            notifyUpdate()
+        }
 
         // Sonde codec ISOLÉE (processus :probe) pour le badge « H.264 /
         // HEVC » : un plantage natif de MediaExtractor y tue ce processus
         // seulement — l'épisode, lui, est déjà publié.
-        val codecLabel = probeIsolated(context, combined)
+        val codecLabel = probeIsolated(context, toPublish)
 
         val baseName = HlsPlaylist.buildEpisodeFileName(
             animeTitle = meta.animeTitle,
@@ -476,7 +615,11 @@ object FileDownloadEngine {
             extension = extension
         )
 
-        val uri = writePublishedFile(context, combined, baseName)
+        // Annulation pendant l'export : la tâche a été retirée de la file
+        // — on ne publie pas de fichier orphelin.
+        if (find(task.id) != task) return
+
+        val uri = writePublishedFile(context, toPublish, baseName)
         task.meta = meta.copy(
             localUri = uri.toString(),
             fileName = displayNameOf(context, uri, baseName),

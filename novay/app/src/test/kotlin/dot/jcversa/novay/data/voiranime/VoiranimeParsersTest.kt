@@ -299,4 +299,22 @@ https://cdn.example.voe/720p.m3u8
         assertTrue(VoiranimeParsers.parseHlsMasterPlaylist("#EXTM3U\n#EXTINF:6,\nseg0.ts\n", "https://x/y.m3u8").isEmpty())
         assertTrue(VoiranimeParsers.parseHlsMasterPlaylist("", "https://x/y.m3u8").isEmpty())
     }
+
+    @Test
+    fun `attribut CODECS capture (V3.4 - preference H.264)`() {
+        val master = """
+#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=1400000,RESOLUTION=854x480,CODECS="avc1.42E01E,mp4a.40.2"
+480avc.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=854x480,CODECS="hvc1.1.6.L93.B0,mp4a.40.2"
+480hevc.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=1400000,RESOLUTION=854x480
+480sanscodecs.m3u8
+""".trimIndent()
+        val out = VoiranimeParsers.parseHlsMasterPlaylist(master, "https://cdn.example/hls/master.m3u8")
+        assertEquals(3, out.size)
+        assertEquals("avc1.42E01E,mp4a.40.2", out[0].codecs)
+        assertEquals("hvc1.1.6.L93.B0,mp4a.40.2", out[1].codecs)
+        assertEquals(null, out[2].codecs)
+    }
 }

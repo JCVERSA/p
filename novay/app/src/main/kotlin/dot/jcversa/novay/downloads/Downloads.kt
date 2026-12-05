@@ -61,7 +61,14 @@ object Downloads {
         val meta: EpisodeDownloadMeta?,
         /** Octets reçus / taille totale (pour vitesse et temps restant). */
         val bytesDownloaded: Long = 0L,
-        val totalBytes: Long = 0L
+        val totalBytes: Long = 0L,
+        /**
+         * V3.4 : progression (0..100) de l'export MP4 en cours (remux
+         * post-téléchargement ou bouton Optimiser) ; -1 = aucune.
+         */
+        val optimizePercent: Int = -1,
+        /** V3.4 : la dernière optimisation manuelle a échoué (le .ts est conservé). */
+        val optimizeFailed: Boolean = false
     ) {
         val isCompleted: Boolean get() = state == STATE_COMPLETED
         val isFailed: Boolean get() = state == STATE_FAILED
@@ -140,6 +147,16 @@ object Downloads {
 
     /** Identifiant de lot d'une saison (ou d'un panneau de scans). */
     fun batchIdFor(seasonUrl: String): String = "season:${seasonUrl.trimEnd('/')}"
+
+    /**
+     * V3.4 : optimise un épisode terminé publié en .ts — remux en MP4
+     * (index, lecture fluide partout). Le .ts n'est effacé qu'après
+     * publication réussie du MP4 ; l'épisode reste lisible pendant ce
+     * temps.
+     */
+    fun optimize(context: Context, id: String) {
+        FileDownloadEngine.optimize(context, id)
+    }
 
     /** Réessaye une tâche échouée (reprise aux segments déjà reçus). */
     fun retry(id: String) {
@@ -496,7 +513,9 @@ object Downloads {
                 percent = percent,
                 meta = task.meta,
                 bytesDownloaded = task.bytesDone,
-                totalBytes = if (task.isCompleted) task.bytesDone else task.bytesTotal
+                totalBytes = if (task.isCompleted) task.bytesDone else task.bytesTotal,
+                optimizePercent = task.exportProgress,
+                optimizeFailed = task.optimizeFailed
             )
         }
     }

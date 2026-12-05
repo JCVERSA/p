@@ -165,6 +165,30 @@ anti-Cloudflare.
     regénérer.
   - Parseurs purs (ak-slide / as-carte, entités HTML, dédoublonnage)
     testés JVM sur les fixtures des sondes CI réelles.
+- **V3.4** (livré) : **remux TS → MP4 — fin du lag des épisodes téléchargés**.
+  - Constat owner (05/12) : le .ts brut laguait dans VLC alors que le même
+    H.264 en MP4 (fichier du bot) se lisait parfaitement — le CONTENEUR
+    était en cause (pas d'index, horloge PCR redémarrée à chaque segment
+    collé), pas le codec.
+  - `NovayExport` (media3 **Transformer**, bibliothèque officielle
+    androidx, 100 % Java — aucun binaire natif : le problème ffmpeg de
+    V2.9.2 ne peut pas revenir) : source H.264 + AAC (le cas anime-sama) →
+    **transmux**, copie des samples sans réencodage, zéro perte, rapide ;
+    source HEVC → réencodage matériel H.264 (repli décodable partout,
+    y compris 32 bits).
+  - Anti-perte (exigence « jamais silencieusement ») : le MP4 n'est publié
+    qu'après validation (taille ≥ 25 % de l'entrée, `Mp4ExportPolicy`) ;
+    au moindre échec l'épisode part en .ts comme avant — le .ts n'est
+    JAMAIS supprimé sans un MP4 valide déjà publié.
+  - **Bouton « Optimiser »** sur les épisodes déjà téléchargés en .ts :
+    conversion manuelle une à une, progression en direct, toast de
+    résultat ; l'épisode original reste lisible jusqu'à la réussite.
+  - **Préférence H.264** à la sélection de variante : l'attribut
+    `CODECS` des master playlists est lu (`StreamQuality.codecs`,
+    testé) — à résolution égale, la variante H.264 est choisie plutôt
+    que HEVC.
+  - Badge codec conservé (sonde isolée `:probe`) ; progression de
+    l'optimisation visible dans la ligne de chaque épisode.
 - **V3.1** : autres catalogues (multi-sources).
 
 La sonde réseau CI (job « Sonde anime-sama », push avec `[probe]` dans le

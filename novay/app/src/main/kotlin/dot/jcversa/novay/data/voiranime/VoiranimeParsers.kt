@@ -418,6 +418,13 @@ object VoiranimeParsers {
     private val RESOLUTION_ATTR_RE = Regex("RESOLUTION=(\\d+)x(\\d+)", RegexOption.IGNORE_CASE)
 
     /**
+     * V3.4 : attribut CODECS d'une variante, guillemets simples ou doubles
+     * (« CODECS="avc1.42E01E,mp4a.40.2" »). Null si la master ne le
+     * déclare pas (fréquent chez les petits lecteurs).
+     */
+    private val CODECS_ATTR_RE = Regex("""CODECS=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+
+    /**
      * Parse une master playlist HLS en variantes triées par hauteur
      * décroissante — les VRAIES résolutions du lecteur (audit 8.11 côté
      * bot : ne jamais synthesizer des pistes).
@@ -434,8 +441,16 @@ object VoiranimeParsers {
                 if (j < lines.size) {
                     val variantUrl = resolveUrl(lines[j].trim(), masterUrl)
                     val height = RESOLUTION_ATTR_RE.find(line)?.groupValues?.get(2)?.toIntOrNull() ?: 0
+                    val codecs = CODECS_ATTR_RE.find(line)?.groupValues?.get(1)
                     val label = if (height > 0) "${height}P" else "Flux"
-                    out.add(StreamQuality(label = label, url = variantUrl, height = height))
+                    out.add(
+                        StreamQuality(
+                            label = label,
+                            url = variantUrl,
+                            height = height,
+                            codecs = codecs
+                        )
+                    )
                     i = j
                 }
             }

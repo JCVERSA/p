@@ -17,31 +17,58 @@ object DownloadChoice {
         val qualityLabel: String
     )
 
+    /**
+     * V3.4 : une variante est-elle en H.264 (codec vidéo AVC) ? Null si
+     * l'attribut CODECS est absent ou illisible — dans ce cas on ne
+     * préfère rien (comportement inchangé). « avc1.… » = H.264 ;
+     * « hev1… / hvc1… » = HEVC (léger sur les appareils anciens sans
+     * décodage matériel).
+     */
+    fun isAvc(quality: StreamQuality): Boolean? {
+        val codecs = quality.codecs ?: return null
+        val video = codecs.substringBefore(",").trim().lowercase()
+        return when {
+            video.startsWith("avc") -> true
+            video.startsWith("hev") || video.startsWith("hvc") -> false
+            else -> null
+        }
+    }
+
+    /**
+     * Parmi des variantes de MÊME hauteur, prend la H.264 si elle existe
+     * (lecture fluide partout, remux direct), sinon la première.
+     */
+    private fun preferredOf(sameHeight: List<StreamQuality>): StreamQuality =
+        sameHeight.firstOrNull { isAvc(it) == true } ?: sameHeight.first()
+
     /** Meilleure qualité jouable en téléchargement. */
     fun best(stream: ResolvedStream): Choice {
-        val top = stream.qualities.firstOrNull()
-        return if (top != null) {
-            Choice(url = top.url, isHls = true, qualityLabel = top.label)
-        } else {
+        val top = stream.qualities.firstOrNull() ?: return Choice(
             // Pas de variantes lues : master direct (HLS) ou fichier MP4.
-            Choice(
-                url = stream.url,
-                isHls = stream.isHls,
-                qualityLabel = if (stream.isHls) "Auto" else "Direct"
-            )
-        }
+            url = stream.url,
+            isHls = stream.isHls,
+            qualityLabel = if (stream.isHls) "Auto" else "Direct"
+        )
+        // V3.4 : à hauteur maximale égale, préférer le H.264 au HEVC.
+        val chosen = preferredOf(stream.qualities.filter { it.height == top.height })
+        return Choice(url = chosen.url, isHls = true, qualityLabel = chosen.label)
     }
 
     /**
      * Qualité CHOISIE par l'utilisateur (V2.3) : la hauteur exacte si ce
      * lecteur la propose, sinon sa meilleure (repli honnête — le
-     * téléchargement part quand même).
+     * téléchargement part quand même). À hauteur égale, le H.264 est
+     * préféré (V3.4).
      */
     fun pick(stream: ResolvedStream, height: Int?): Choice =
         if (height == null) best(stream)
         else {
-            val q = stream.qualities.firstOrNull { it.height == height }
-            if (q != null) Choice(url = q.url, isHls = true, qualityLabel = q.label)
-            else best(stream)
+            val sameHeight = stream.qualities.filter { it.height == height }
+            if (sameHeight.isNotEmpty()) {
+                val chosen = preferredOf(sameHeight)
+                Choice(url = chosen.url, isHls = true, qualityLabel = chosen.label)
+            } else {
+                best(stream)
+            }
         }
 }

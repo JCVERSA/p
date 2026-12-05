@@ -38,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.material3.Text
@@ -46,6 +47,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +70,7 @@ import dot.jcversa.novay.data.AnimeEpisode
 import dot.jcversa.novay.data.AnimeSeason
 import dot.jcversa.novay.data.ResolvedStream
 import dot.jcversa.novay.downloads.Downloads
+import dot.jcversa.novay.downloads.FileDownloadEngine
 import dot.jcversa.novay.downloads.SpeedMeter
 import dot.jcversa.novay.downloads.formatEta
 import dot.jcversa.novay.downloads.formatSpeed
@@ -124,6 +127,21 @@ fun DownloadsScreen(
                 info.id to meter.sample(info.bytesDownloaded, info.totalBytes)
             }
         }
+    }
+
+    // V3.4 : résultat d'une optimisation MP4 (bouton Optimiser) → toast.
+    DisposableEffect(toast) {
+        FileDownloadEngine.onOptimizeResult = { _, success ->
+            toast.show(
+                if (success) {
+                    "Épisode optimisé en MP4"
+                } else {
+                    "Optimisation impossible — épisode conservé en .ts"
+                },
+                if (success) NovayToastTone.SUCCESS else NovayToastTone.INFO
+            )
+        }
+        onDispose { FileDownloadEngine.onOptimizeResult = null }
     }
 
     val motion = LocalSlateMotion.current
@@ -276,6 +294,10 @@ fun DownloadsScreen(
                                             Downloads.retry(info.id)
                                             toast.show("Réessai lancé", NovayToastTone.INFO)
                                         },
+                                        onOptimize = {
+                                            Downloads.optimize(context, info.id)
+                                            toast.show("Optimisation MP4 lancée", NovayToastTone.INFO)
+                                        },
                                         onPrioritize = {
                                             Downloads.prioritize(info.id)
                                             toast.show("Passé en tête de file", NovayToastTone.INFO)
@@ -393,11 +415,16 @@ private fun DownloadRow(
     modifier: Modifier = Modifier,
     onRetry: () -> Unit = {},
     onPrioritize: () -> Unit = {},
+    onOptimize: () -> Unit = {},
 ) {
     val meta = info.meta
     val title = meta?.episodeLabel?.takeIf { it.isNotEmpty() } ?: "Épisode"
     val subtitle = meta?.seasonName?.takeIf { it.isNotEmpty() && it != meta.animeTitle }
     val shape = MaterialTheme.shapes.medium
+    // V3.4 : épisode terminé publié en .ts → optimisable en MP4 (remux).
+    val optimizable = info.isCompleted && info.meta?.isScan != true &&
+        info.meta?.fileName?.endsWith(".ts", ignoreCase = true) == true
+    val optimizing = info.optimizePercent in 0..99
 
     Surface(
         shape = shape,
@@ -435,6 +462,9 @@ private fun DownloadRow(
                     val codecBadge = meta?.videoCodec
                     Text(
                         text = when {
+                            optimizing -> "Optimisation MP4 · ${info.optimizePercent} %"
+                            info.optimizeFailed && optimizable ->
+                                "Optimisation impossible — épisode conservé"
                             info.isCompleted && codecBadge != null -> "Prêt hors-ligne · $codecBadge"
                             info.isCompleted -> "Prêt hors-ligne"
                             info.isFailed -> "Échec — relancer depuis la saison"
@@ -451,6 +481,9 @@ private fun DownloadRow(
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = when {
+                            optimizing -> MaterialTheme.colorScheme.primary
+                            info.optimizeFailed && optimizable ->
+                                MaterialTheme.colorScheme.error
                             info.isCompleted && codecBadge == "HEVC" ->
                                 MaterialTheme.colorScheme.error
                             info.isCompleted -> MaterialTheme.colorScheme.tertiary
@@ -458,6 +491,39 @@ private fun DownloadRow(
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
                     )
+                }
+                // V3.4 : Optimiser — remux TS → MP4 pour les épisodes déjà
+                // publiés en .ts (index, lecture fluide dans VLC et la
+                // galerie). Le .ts n'est effacé qu'après réussite.
+                if (optimizing) {
+                    val motion = LocalSlateMotion.current
+                    val animatedOptimize by animateFloatAsState(
+                        targetValue = (info.optimizePercent / 100f).coerceIn(0f, 1f),
+                        animationSpec = motion.enterSpec(220),
+                        label = "download_row_optimize",
+                    )
+                    CircularProgressIndicator(
+                        progress = { animatedOptimize },
+                        modifier = Modifier
+                            .size(20.dp)
+                            .testTag("download_optimizing_indicator"),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                } else if (optimizable) {
+                    IconButton(
+                        onClick = onOptimize,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("download_optimize_button"),
+                    ) {
+                        Icon(
+                            imageVector = NovayIcons.Refresh,
+                            contentDescription = "Optimiser en MP4",
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
                 if (info.isCompleted) {
                     IconButton(

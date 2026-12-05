@@ -92,7 +92,13 @@ data class AnimeEpisode(
 data class StreamQuality(
     val label: String, // "480P", "720P"…
     val url: String,
-    val height: Int = 0
+    val height: Int = 0,
+    /**
+     * V3.4 : attribut CODECS de la variante (« avc1.42E01E,mp4a.40.2 »),
+     * null si absent. Permet de préférer le H.264 au HEVC à résolution
+     * égale — le HEVC téléchargé se lit mal sur les appareils anciens.
+     */
+    val codecs: String? = null
 )
 
 /** Flux jouable résolu pour un épisode, avec les en-têtes requis. */

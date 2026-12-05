@@ -18,8 +18,8 @@ android {
     targetSdk = 36
     // Audit C-01 : versionning reel. Compteur simple, +1 a chaque
     // livraison installee par l owner (V3.3.0 = 37e livraison).
-    versionCode = 37
-    versionName = "3.3.0"
+    versionCode = 38
+    versionName = "3.4.0"
 
     // V2.9.6 : libVLC retire — l APK n embarque plus de natives lourdes ;
     // la propriete -PnovayAbi (arm32 / arm64 / les deux) reste disponible
@@ -111,9 +111,13 @@ dependencies {
   implementation(libs.coil.compose)
   implementation(libs.haze)
   implementation(libs.lottie.compose)
-  implementation(libs.media3.exoplayer)
-  implementation(libs.media3.exoplayer.hls)
-  implementation(libs.media3.ui)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.exoplayer.hls)
+    implementation(libs.media3.ui)
+    // V3.4 : remux TS -> MP4 a la publication (media3 Transformer, Java
+    // pur - aucun binaire natif, contrairement a ffmpeg). Transmux quand
+    // le codec correspond deja, reencodage H.264 sinon.
+    implementation(libs.media3.transformer)
   // V2.9.6 (essai owner) : libVLC RETIRE — ExoPlayer devient le moteur
   // unique (streaming + fichiers telecharges .ts via constant-bitrate
   // seeking). Gain : ~93 Mo d APK. Retour arriere possible en un commit
