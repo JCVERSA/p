@@ -274,19 +274,29 @@ class TsRemuxerTest {
     }
 
     private fun countBox(data: ByteArray, type: String): Int {
+        // Compte les boîtes d'un type, en descendant dans les
+        // conteneurs (les trak vivent dans le moov, pas au sommet).
         var count = 0
         var p = 0
         while (p + 8 <= data.size) {
-            val size = readInt(data, p).toLong()
+            var header = 8
+            var size = readInt(data, p).toLong()
             if (size == 1L) {
+                if (p + 16 > data.size) break
                 var v = 0L
                 for (i in 8 until 16) v = (v shl 8) or (data[p + i].toLong() and 0xFF)
-                p += v.toInt(); count++
-                continue
+                size = v
+                header = 16
             }
-            if (size < 8) return count
+            if (size < 8 || p + size > data.size) return count
             val t = String(data, p + 4, 4, Charsets.US_ASCII)
             if (t == type) count++
+            if (t == "moov" || t == "trak" || t == "mdia" || t == "minf" || t == "stbl") {
+                count += countBox(
+                    data.sliceArray(IntRange(p + header, (p + size).toInt() - 1)),
+                    type
+                )
+            }
             p += size.toInt()
         }
         return count
