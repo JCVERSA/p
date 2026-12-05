@@ -181,7 +181,9 @@ describe("9.11 — audit agent : texte cité, adressage groupes, typo", () => {
     await handleAgentMessage(ctx.sock, ctx.msg, ctx.info, mkExec());
     const sysPrompt = mAI.mock.calls[0][1] as string;
     expect(sysPrompt).toContain("## Date");
-    expect(sysPrompt).toMatch(/Nous sommes le \w+ \d+ \w+ \d{4}\./);
+    // \w+ ne couvre pas les lettres accentuees : fevrier, aout et
+    // decembre cassaient ce test (CI rouge du 1er decembre au... 5).
+    expect(sysPrompt).toMatch(/Nous sommes le \p{L}+ \d+ \p{L}+ \d{4}\./u);
   });
 
   it("sans texte cité → aucun bloc « Message cité » (éco tokens)", async () => {
