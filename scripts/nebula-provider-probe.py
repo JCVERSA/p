@@ -1,0 +1,338 @@
+#!/usr/bin/env python3
+"""
+Sonde fournisseurs d'anime pour Nebula (decembre 2026).
+
+Contexte : voir-anime.to (le catalogue VF par defaut du bot) est mort -
+domaine dereference des DNS publics le 13/11, et plus AUCUNE adresse
+fiable au 03/12 (plusieurs domaines pirates utilisent son nom). Le bot
+doit changer de fournisseur.
+
+Cette sonde evalue les candidats depuis une IP datacenter (meme classe
+que le VPS du bot, contrairement au sandbox) :
+
+  A. FRAnime (franime.fr + api.franime.fr) - VF-first, catalogue JSON
+     public, endpoint saisons leger, resolution lecteurs via watch2
+     (base64 -> hex -> XOR cle rotative, brute-forcee sur 256 cles).
+     Risque connu : embeds leurres face aux clients non-navigateurs
+     (detectes par canari : deux episodes differents -> embeds
+     differents, sinon leurre).
+  B. anime-sama (anime-sama.to) - chaine epsJeton + api/lien.php,
+     validee e2e en novembre depuis un runner (sondes NoVaY) mais le
+     parseur du bot (episodes.js) est CASSE depuis le passage des
+     tableaux epsN inline.
+  C. nakanime.tv (miroir anime-sama) - API XOR (nkapiv1), client deja
+     present dans le bot : verifie que le miroir repond toujours.
+
+Sortie : lignes "VERDICT ..." (le job CI les publie en annotations).
+Outil de diagnostic : les donnees valent succes, exit 0 TOUJOURS.
+"""
+
+import base64
+import json
+import re
+import subprocess
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+)
+
+FR_API = "https://api.franime.fr/api"
+FR_SITE = "https://franime.fr"
+
+SAMA = "https://anime-sama.to"
+SAMA_SEASON = SAMA + "/catalogue/reincarnated-as-a-sword/saison2/vostfr/"
+
+NAKA = "https://nakanime.tv"
+
+
+def say(msg):
+    print("VERDICT " + str(msg), flush=True)
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Capture les redirections au lieu de les suivre (302 -> Location)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
+
+
+def get(url, headers=None, timeout=25):
+    """(status, body_bytes, location) — ne suit AUCUNE redirection."""
+    req = urllib.request.Request(url, headers={"User-Agent": UA, **(headers or {})})
+    try:
+        with OPENER.open(req, timeout=timeout) as r:
+            return r.status, r.read(), r.headers.get("Location")
+    except urllib.error.HTTPError as e:
+        body = b""
+        try:
+            body = e.read()
+        except Exception:
+            pass
+        loc = None
+        try:
+            loc = e.headers.get("Location")
+        except Exception:
+            pass
+        return e.code, body, loc
+    except Exception as e:
+        return 0, str(e).encode("utf-8", "replace"), None
+
+
+# ---------------------------------------------------------------------------
+# A. FRAnime
+# ---------------------------------------------------------------------------
+
+
+def franime_headers(referer):
+    return {"Origin": FR_SITE, "Referer": referer, "Accept": "*/*"}
+
+
+def decode_watch2(url):
+    """Decode l'embed cache dans une URL watch2.
+
+    15 parametres leurres sauf un : base64 -> hex -> bytes XOR une cle
+    d'UN octet qui change a chaque requete (jamais transmise). Brute-force
+    des 256 cles : le seul decodage donnant une URL http valide est le bon.
+    """
+    try:
+        q = urllib.parse.urlparse(url).query
+        if not q:
+            return None
+        for values in urllib.parse.parse_qs(q, keep_blank_values=True).values():
+            v = (values[0] or "").strip()
+            if not v:
+                continue
+            try:
+                pad = v + "=" * (-len(v) % 4)
+                hexs = base64.b64decode(pad).decode("ascii", "ignore")
+                if not re.fullmatch(r"[0-9a-fA-F]+", hexs) or len(hexs) % 2:
+                    continue
+                raw = bytes.fromhex(hexs)
+            except Exception:
+                continue
+            for key in range(256):
+                try:
+                    text = bytes(b ^ key for b in raw).decode("ascii")
+                except Exception:
+                    continue
+                if re.match(r"^https?://[a-z0-9.-]+\.[a-z]{2,}[:/]", text, re.I) and " " not in text:
+                    return text
+    except Exception:
+        return None
+    return None
+
+
+def franime_resolve(anime_id, s, e, lang, idx, referer):
+    """(embed_ou_None, detail) pour un episode et un index de lecteur."""
+    url = f"{FR_API}/anime/{anime_id}/{s}/{e}/{lang}/{idx}"
+    st, body, loc = get(url, headers=franime_headers(referer))
+    time.sleep(0.8)  # limite 429 : ~25 appels rapides -> Retry-After 10 s
+    if st != 200:
+        return None, f"HTTP {st}"
+    text = (body[:400].decode("utf-8", "replace").strip()) or (loc or "")
+    if not text.startswith("https://franime.fr/watch2"):
+        return None, f"corps inattendu: {text[:80]!r}"
+    embed = decode_watch2(text)
+    if not embed and loc:
+        embed = decode_watch2(loc)
+    return embed, "watch2" + (" + 302" if loc else "")
+
+
+def probe_franime():
+    say("A. FRanime (franime.fr) - VF-first, API publique")
+    # A1 : endpoint saisons leger (~10 Ko, evite le catalogue de 10.8 Mo)
+    st, body, _ = get(f"{FR_API}/anime-seasons/13209/1", headers=franime_headers(FR_SITE + "/anime/watch"))
+    if st == 200 and body:
+        try:
+            j = json.loads(body)
+            if isinstance(j, dict):
+                shape = []
+                for k, v in j.items():
+                    if isinstance(v, list):
+                        shape.append(f"{k}[{len(v)}]")
+                    else:
+                        shape.append(k)
+                say(f"A1 saisons Black Clover (id 13209, s2): HTTP 200, {len(body) // 1024} Ko, cles: {', '.join(shape)}")
+            else:
+                say(f"A1 saisons: HTTP 200, type {type(j).__name__}")
+        except Exception:
+            say(f"A1 saisons: HTTP 200 mais non-JSON: {body[:80]!r}")
+    else:
+        say(f"A1 saisons (referer interne): HTTP {st}")
+
+    # A2 : resolution lecteurs — les DEUX variantes de Referer connues
+    # (terrain gowaru 2026-09 : referer racine rejete 403, chemin interne
+    # accepte ; terrain SertraFurr 2026-10 : racine accepte. On teste.)
+    embeds = {}
+    for name, referer in [("racine", FR_SITE + "/"), ("interne", FR_SITE + "/anime/watch")]:
+        embed, detail = franime_resolve(13209, 1, 6, "vf", 0, referer)
+        if embed:
+            say(f"A2 lecteur Black Clover s2e7 vf (referer {name}): {detail} -> {embed}")
+            embeds[name] = embed
+        else:
+            say(f"A2 lecteur Black Clover s2e7 vf (referer {name}): ECHEC ({detail})")
+
+    if not embeds:
+        say("A2 : aucune resolution reussie - arret de la sonde FRanime")
+        return
+
+    # A3 : canari anti-leurre — deux episodes DIFFERENTS doivent donner
+    # des embeds DIFFERENTS (le leurre connu est un embed vidmoly generique
+    # identique pour tout, ~20 min de noir).
+    referer = FR_SITE + "/anime/watch" if "interne" in embeds else FR_SITE + "/"
+    embed1, d1 = franime_resolve(48981, 2, 9, "vf", 0, referer)  # Ranma 1/2 (2024) s3e10 vf
+    if embed1 is None:
+        say(f"A3 canari (Ranma s3e10 vf): resolution KO ({d1}) - canari indetermine")
+        return
+    ref = embeds.get("interne") or embeds.get("racine")
+    if embed1 == ref:
+        say(f"A3 canari: LEURRE CONFIRME - deux episodes differents donnent le MEME embed ({embed1})")
+        return
+    if "try-again" in embed1.lower() or "try-again" in ref.lower():
+        say("A3 canari: marqueur try-again dans l'embed - LEURRE")
+        return
+    say(f"A3 canari: OK - embeds distincts (Black Clover: {ref.split('/')[2]} / Ranma: {embed1.split('/')[2]})")
+
+    # A4 : l'embed charge-t-il ? (page lecteur chez l'hebergeur)
+    st, body, _ = get(embed1, headers={"Referer": FR_SITE + "/"})
+    say(f"A4 page embed {embed1.split('/')[2]}: HTTP {st}, {len(body) // 1024} Ko")
+
+
+# ---------------------------------------------------------------------------
+# B. anime-sama (chaine epsJeton, structure du 13/11)
+# ---------------------------------------------------------------------------
+
+
+def probe_sama():
+    say("B. anime-sama (anime-sama.to) - chaine epsJeton + api/lien.php")
+    st, body, _ = get(SAMA_SEASON, headers={"Referer": SAMA + "/"})
+    if st != 200:
+        say(f"B1 page saison: HTTP {st}")
+        return
+    html = body.decode("utf-8", "replace")
+    jeton = re.search(r"epsJeton\s*=\s*[\"']([^\"']+)[\"']", html)
+    liens = re.findall(r"lien:(\d+)", html)
+    # dedoublonne en gardant l'ordre
+    seen = set()
+    uniq = [x for x in liens if not (x in seen or seen.add(x))]
+    say(
+        "B1 page saison: HTTP 200, jeton "
+        + ("OK (" + jeton.group(1)[:10] + "...)" if jeton else "ABSENT")
+        + f", ids lecteur: {uniq[:6]}"
+    )
+    if not jeton or not uniq:
+        st2, b2, _ = get(SAMA_SEASON + "episodes.js", headers={"Referer": SAMA + "/"})
+        say(f"B1 ancien episodes.js: HTTP {st2} ({'MORT' if st2 != 200 else 'VIVANT'})")
+        return
+
+    lid = uniq[0]
+    st, body, _ = get(
+        f"{SAMA}/api/lien.php?j={jeton.group(1)}&l={lid}",
+        headers={"Referer": SAMA_SEASON},
+    )
+    player = None
+    try:
+        player = json.loads(body.decode("utf-8", "replace")).get("u")
+    except Exception:
+        pass
+    if st != 200 or not player:
+        say(f"B2 api/lien.php (l={lid}): HTTP {st}, u={player or 'ABSENT'}")
+        return
+    say(f"B2 api/lien.php (l={lid}): HTTP 200, u={player}")
+
+    st, body, _ = get(player, headers={"Referer": SAMA_SEASON})
+    if st != 200:
+        say(f"B3 page lecteur {player.split('/')[2]}: HTTP {st}")
+        return
+    phtml = body.decode("utf-8", "replace")
+    m3u8s = [u for u in re.findall(r"https?://[^\"'\\\s]+\.m3u8[^\"'\\\s]*", phtml) if "bigbuck" not in u.lower()]
+    master = next((u for u in m3u8s if "master" in u.lower()), m3u8s[0] if m3u8s else None)
+    say(f"B3 page lecteur {player.split('/')[2]}: HTTP 200, m3u8 {master or 'ABSENT'} ({len(m3u8s)} brutes)")
+    if not master:
+        return
+
+    st, body, _ = get(master, headers={"Referer": player})
+    text = body.decode("utf-8", "replace")
+    lines = [l.strip() for l in text.splitlines() if l.strip() and not l.startswith("#")]
+    if not lines:
+        say(f"B4 master m3u8: HTTP {st}, aucune variante")
+        return
+    var = lines[0]
+    vurl = var if var.startswith("http") else master.rsplit("/", 1)[0] + "/" + var
+    st, body, _ = get(vurl, headers={"Referer": player})
+    text = body.decode("utf-8", "replace")
+    segs = [l.strip() for l in text.splitlines() if l.strip() and not l.startswith("#")]
+    if not segs:
+        say(f"B4 variante: HTTP {st}, aucun segment")
+        return
+    seg = segs[0]
+    surl = seg if seg.startswith("http") else vurl.rsplit("/", 1)[0] + "/" + seg
+    st, body, _ = get(surl, headers={"Referer": player})
+    path = "/tmp/nebula_probe_seg.ts"
+    with open(path, "wb") as f:
+        f.write(body)
+    try:
+        out = subprocess.run(
+            [
+                "ffprobe", "-v", "error", "-probesize", "100M",
+                "-show_entries",
+                "stream=codec_name,width,height,sample_aspect_ratio,display_aspect_ratio,r_frame_rate,sample_rate,channels",
+                "-of", "csv=p=0", path,
+            ],
+            capture_output=True, text=True, timeout=60,
+        ).stdout.strip()
+        say(f"B4 segment {len(body) // 1024} Ko (HTTP {st}): {out.replace(chr(10), ' | ')}")
+    except Exception as e:
+        say(f"B4 ffprobe KO: {e}")
+
+
+# ---------------------------------------------------------------------------
+# C. nakanime.tv (miroir, API XOR)
+# ---------------------------------------------------------------------------
+
+
+def derive_nakanime_key(path_with_query):
+    n = "nkapiv1" + path_with_query
+    key = bytearray(32)
+    for v in range(32):
+        g = 0
+        for q in range(len(n)):
+            g = (g * 31 + ord(n[q]) + v) & 255
+        key[v] = g
+    return bytes(key)
+
+
+def probe_nakanime():
+    say("C. nakanime.tv (miroir) - API XOR nkapiv1")
+    eq = urllib.parse.quote("black clover")
+    path = f"/api/catalog/search?q={eq}&sort=relevance&page=1&per_page=32"
+    st, body, _ = get(NAKA + path)
+    if st != 200:
+        say(f"C1 recherche: HTTP {st}")
+        return
+    key = derive_nakanime_key(path)
+    clear = bytes(b ^ key[i % 32] for i, b in enumerate(body))
+    try:
+        j = json.loads(clear)
+        items = j.get("data") or []
+        titles = [str(it.get("title") or it.get("slug")) for it in items[:3]]
+        say(f"C1 recherche XOR: HTTP 200, {len(items)} resultats: {', '.join(titles) or 'VIDE'}")
+    except Exception as e:
+        say(f"C1 recherche XOR: dechiffrement/JSON KO ({e}); prefix: {clear[:60]!r}")
+
+
+if __name__ == "__main__":
+    for probe in (probe_franime, probe_sama, probe_nakanime):
+        try:
+            probe()
+        except Exception as e:
+            say(f"{probe.__name__}: exception {type(e).__name__}: {e}")
+    say("sonde terminee (outil de diagnostic, exit 0)")
