@@ -16,6 +16,7 @@ on:
 
 permissions:
   contents: read
+  checks: write   # publier le check-run "Sonde verdicts" via l API
 
 jobs:
   probe:
@@ -48,7 +49,58 @@ jobs:
       # L API d annotations plafonne a ~10 messages : on n emit QUE les
       # verdicts numerotes (pas les entetes de section) pour tenir dans
       # la limite ; le log complet est l artifact probe-log.
-      - name: Annotations
+      # Le pipeline ::notice:: s est montre peu fiable (run du 05/12 :
+      # 0 annotation malgre des etapes vertes) : le runner publie LUI-MEME
+      # un check-run "Sonde verdicts" via l API Checks + un resume de job.
+      - name: Verdicts (API Checks + resume)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -e
+          python3 - <<'PYEOF' > /tmp/check-body.json
+          import json
+          verdicts = []
+          try:
+              for l in open("probe.log", encoding="utf-8", errors="replace"):
+                  l = l.rstrip("\n")
+                  if l.startswith("VERDICT "):
+                      verdicts.append(l)
+          except FileNotFoundError:
+              pass
+          annotations = [
+              {"path": "scripts/nebula-provider-probe.py", "start_line": 1, "end_line": 1,
+               "annotation_level": "notice", "message": v[:240], "title": "Sonde"}
+              for v in verdicts[:10]
+          ]
+          summary = "\n".join(f"- {v}" for v in verdicts) or "aucun verdict"
+          body = {
+              "name": "Sonde verdicts fournisseurs",
+              "head_sha": __import__("os").environ["SHA"],
+              "status": "completed",
+              "conclusion": "success",
+              "output": {
+                  "title": "Verdicts de la sonde fournisseurs anime",
+                  "summary": summary[:65000],
+                  "annotations": annotations,
+              },
+          }
+          json.dump(body, __import__("sys").stdout)
+          PYEOF
+          # resume visible dans la page du run
+          {
+            echo "## Verdicts de la sonde fournisseurs"
+            echo
+            grep -E '^VERDICT' probe.log | sed 's/^VERDICT /- /' || echo "- aucun verdict"
+          } >> "$GITHUB_STEP_SUMMARY" || true
+          if gh api -X POST "repos/$GITHUB_REPOSITORY/check-runs" --input /tmp/check-body.json > /dev/null; then
+            echo "check-run Sonde verdicts publie"
+          else
+            echo "::warning::publication du check-run echouee - verdicts dans le resume du job et l artifact"
+          fi
+
+      - name: Annotations (notices)
         if: always()
         run: |
           set +e
