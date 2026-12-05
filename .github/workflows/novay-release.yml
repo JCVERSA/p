@@ -194,6 +194,19 @@ jobs:
           CGL
           )"
               ;;
+            v3.5.0)
+              titre="NoVaY 3.5.0 - Export MP4 en quelques secondes"
+              nouveautes="$(cat <<'CGL'
+          ## Nouveautes : remuxeur maison TS vers MP4
+
+          - **L export MP4 prend quelques secondes par episode** au lieu de 10-15 minutes : NoVaY desassemble le fichier .ts et reassemble un MP4 sans toucher aux donnees video et audio (copie bit a bit, aucune perte de qualite).
+          - **La cause du probleme est corrigee a la racine** : le 480p d anime-sama est encode en pixels non carres (SAR 640:639) et la bibliotheque d export refusait de copier un tel flux - elle reencodait tout, meme en 1080p elle restait lente. Le remuxeur maison ecrit le ratio dans la boite pasp du MP4, exactement comme le fait ffmpeg : l image garde ses proportions sans recalcul.
+          - **Robustesse HLS** : chaque segment redemarre ses horloges (discontinuites) et le compteur 33 bits deborde - le remuxeur reconstruit une ligne de temps continue et aligne la video et l audio dessus.
+          - **Repli anti-perte inchange** : remux maison, puis export media3 pour le HEVC seul (seul cas ou un reencodage reste necessaire), puis le .ts d origine est conserve si le resultat est douteux (garde-fou : taille du MP4 au moins 25 % de l entree). Un episode n est jamais perdu.
+          - 279 tests unitaires couvrent le demuxeur, le multiplexeur MP4 et le parseur SPS sur des flux synthetiques calques sur le vrai 480p (852x480, SAR 640:639, discontinuites, audio ADTS).
+          CGL
+          )"
+              ;;
             *)
               titre="NoVaY ${tag#v}"
               nouveautes="$(cat <<'CGL'
@@ -229,7 +242,7 @@ jobs:
             echo "## A savoir"
             echo
             echo "- Testee en conditions reelles sur un telephone Android 7 32 bits : streaming, telechargements, lecture hors-ligne, historique, scans."
-            echo "- Les episodes telecharges sortent en \`.ts\` (H.264) et les scans en \`.cbz\` : lisibles dans l application, VLC, MX Player et la plupart des lecteurs."
+            echo "- Les episodes telecharges sont publies en \`.mp4\` (depuis la V3.5, en quelques secondes) ; en cas d export impossible le \`.ts\` original est conserve. Les scans sortent en \`.cbz\`. Lisibles dans l application, VLC, MX Player et la plupart des lecteurs."
             echo
             echo "## Empreintes SHA-256"
             echo
