@@ -24,7 +24,7 @@ object AvcSps {
     /** Parse un NAL SPS COMPLET (octet d'en-tête inclus). */
     fun parse(spsNal: ByteArray): SpsInfo? {
         if (spsNal.size < 4) return null
-        try {
+        return try {
             val bits = BitReader(spsNal, 1) // saute l'octet d'en-tête NAL
             val profileIdc = bits.readBits(8)
             bits.readBits(8) // contraintes
@@ -104,7 +104,7 @@ object AvcSps {
                 (cropT + cropB) * cropUnitY
             if (width <= 0 || height <= 0) return null
             if (sarNum <= 0 || sarDen <= 0) { sarNum = 1; sarDen = 1 }
-            return SpsInfo(
+            SpsInfo(
                 width = width,
                 height = height,
                 sarNum = sarNum,
