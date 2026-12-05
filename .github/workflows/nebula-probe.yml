@@ -45,13 +45,24 @@ jobs:
             exit "$status"
           fi
 
+      # L API d annotations plafonne a ~10 messages : on n emit QUE les
+      # verdicts numerotes (pas les entetes de section) pour tenir dans
+      # la limite ; le log complet est l artifact probe-log.
       - name: Annotations
         if: always()
         run: |
           set +e
-          grep -E '^VERDICT' probe.log | while IFS= read -r l; do
+          grep -E '^VERDICT [ABC][0-9]' probe.log | while IFS= read -r l; do
             echo "::notice::${l:0:240}"
           done
           # Le job Sonde finit VERT : ses donnees valent succes (lecon
           # 12b78e4 - un outil de diagnostic ne doit pas finir rouge).
           true
+
+      - name: Upload du log de sonde (toujours)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nebula-provider-probe-log
+          path: probe.log
+          if-no-files-found: ignore
