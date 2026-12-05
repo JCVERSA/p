@@ -52,7 +52,7 @@ jobs:
         if: always()
         run: |
           set +e
-          grep -E '^VERDICT [ABC][0-9]' probe.log | while IFS= read -r l; do
+          grep -E '^VERDICT [A-D][0-9]' probe.log | while IFS= read -r l; do
             echo "::notice::${l:0:240}"
           done
           # Le job Sonde finit VERT : ses donnees valent succes (lecon
