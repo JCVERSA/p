@@ -286,7 +286,9 @@ jobs:
           path: novay/test.log
           if-no-files-found: ignore
 
-  # Sonde reseau manuelle (workflow_dispatch ou push [probe]) : le runner a
+  # Sonde reseau manuelle (workflow_dispatch ou push [probe]).
+  # Post-v3.5.0 : verification en conditions reelles apres la release.
+  # Le runner a
   # internet ouvert - le sandbox n'a pas acces aux sites.
   probe:
     name: Sonde anime-sama
