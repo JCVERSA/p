@@ -31,7 +31,7 @@ object Mp4ExportPolicy {
      */
     fun targetMp4Name(tsFileName: String): String? =
         if (tsFileName.endsWith(".ts", ignoreCase = true)) {
-            tsFileName.dropLast(3) + "mp4"
+            tsFileName.dropLast(3) + ".mp4"
         } else {
             null
         }
