@@ -196,7 +196,7 @@ object TsDemuxer {
     private fun readTimestamp(b: ByteArray, off: Int): Long {
         val v = ((b[off].toLong() and 0x0E) shl 29) or
             ((b[off + 1].toLong() and 0xFF) shl 22) or
-            ((b[off + 2].toLong() and 0x7F) shl 15) or
+            ((b[off + 2].toLong() and 0xFE) shl 14) or
             ((b[off + 3].toLong() and 0xFF) shl 7) or
             ((b[off + 4].toLong() and 0xFE) shr 1)
         return v and 0x1FFFFFFFFL

@@ -61,7 +61,7 @@ class TsRemuxerTest {
         w.bits(1, 1) // frame_mbs_only
         w.bits(0, 1) // direct_8x8_inference
         w.bits(1, 1) // frame_cropping
-        w.ue(6); w.ue(6); w.ue(0); w.ue(0) // rognage 6+6 → 852
+        w.ue(3); w.ue(3); w.ue(0); w.ue(0) // rognage 3+3 (unités 2) → 852
         w.bits(1, 1) // VUI présent
         w.bits(1, 1) // aspect_ratio_info présent
         w.bits(255, 8) // extended SAR
@@ -194,20 +194,28 @@ class TsRemuxerTest {
         fun walk(from: Int, to: Int) {
             var p = from
             while (p + 8 <= to) {
-                val size = readInt(data, p)
+                var size = readInt(data, p).toLong()
+                var header = 8L
+                if (size == 1L && p + 16 <= to) {
+                    // Taille étendue 64 bits (mdat).
+                    var v = 0L
+                    for (i in 8 until 16) v = (v shl 8) or (data[p + i].toLong() and 0xFF)
+                    size = v; header = 16L
+                }
                 if (size < 8 || p + size > to) return
                 val type = String(data, p + 4, 4, Charsets.US_ASCII)
-                found.putIfAbsent(type, data.copyOfRange(p + 8, p + size))
+                found.putIfAbsent(type, data.copyOfRange(p + header.toInt(), p + size.toInt()))
                 when (type) {
                     "moov", "trak", "mdia", "minf", "stbl", "dinf" ->
-                        walk(p + 8, p + size)
-                    "stsd", "dref" -> walk(p + 12, p + size)
+                        walk(p + header.toInt(), p + size.toInt())
+                    // stsd : fullbox (4) + entry_count (4).
+                    "stsd", "dref" -> walk(p + 16, p + size.toInt())
                     // Entrées d'échantillon : champs fixes avant les
                     // sous-boîtes (avcC/pasp dans avc1, esds dans mp4a).
-                    "avc1" -> walk(p + 8 + 78, p + size)
-                    "mp4a" -> walk(p + 8 + 28, p + size)
+                    "avc1" -> walk(p + 8 + 78, p + size.toInt())
+                    "mp4a" -> walk(p + 8 + 28, p + size.toInt())
                 }
-                p += size
+                p += size.toInt()
             }
         }
         walk(0, data.size)
@@ -359,7 +367,7 @@ class TsRemuxerTest {
         val bigNal = ByteArray(55_000) { (it % 251).toByte() }
         for (i in 0 until 100) {
             val nals = if (i == 0) {
-                arrayOf(spsNal(), ppsNal(), bigNal)
+                arrayOf(spsNal(), ppsNal(), idrNal(), bigNal)
             } else arrayOf(bigNal)
             out.write(tsWrap(videoPes(dts, dts, *nals), 0x100))
             dts += 3600
