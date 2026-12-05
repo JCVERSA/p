@@ -277,7 +277,8 @@ object FileDownloadEngine {
     // ── V3.4 : optimisation MP4 des épisodes déjà publiés en .ts ────────
 
     /** Fin d'optimisation signalée à l'UI (toast de l'écran). */
-    @Volatile var onOptimizeResult: ((id: String, success: Boolean) -> Unit)? = null
+    @Volatile var onOptimizeResult:
+        ((id: String, success: Boolean, transmuxed: Boolean) -> Unit)? = null
 
     /** Les optimisations sont sérialisées : une seule à la fois. */
     private val optimizeMutex = kotlinx.coroutines.sync.Mutex()
@@ -307,20 +308,26 @@ object FileDownloadEngine {
         notifyUpdate()
         val dir = tempDir(context, task.id)
         var success = false
+        var transmuxed = false
         try {
             dir.mkdirs()
             val input = File(dir, "optimize_in.ts")
             val output = File(dir, "optimize_out.mp4")
             copyPublishedToFile(context, task.meta.localUri!!, input)
-            val exported = runCatching {
-                NovayExport.exportToMp4(context, input, output) { p ->
+            // V3.4.1 : le badge codec (persisté au téléchargement) décide
+            // copie pure vs réencodage — HEVC seul demande H.264. Une
+            // source H.264 est COPIÉE : rapide, zéro perte.
+            val transcode = Mp4ExportPolicy.shouldTranscodeToH264(task.meta.videoCodec)
+            val outcome = runCatching {
+                NovayExport.exportToMp4(context, input, output, transcode) { p ->
                     onExportProgress(task, p)
                 }
-            }.getOrDefault(false)
-            if (exported && Mp4ExportPolicy.acceptableOutputSize(
+            }.getOrNull()
+            if (outcome != null && outcome.success && Mp4ExportPolicy.acceptableOutputSize(
                     output.length(), input.length()
                 )
             ) {
+                transmuxed = outcome.transmuxed
                 val baseName = Mp4ExportPolicy.targetMp4Name(task.meta.fileName!!)!!
                 val oldUri = task.meta.localUri
                 // Publication du MP4 AVANT toute suppression du .ts : un
@@ -329,9 +336,10 @@ object FileDownloadEngine {
                 task.meta = task.meta.copy(
                     localUri = uri.toString(),
                     fileName = displayNameOf(context, uri, baseName),
-                    // H.264 par construction (demandé à Transformer) ;
-                    // la sonde affine le badge si elle répond.
-                    videoCodec = probeIsolated(context, output) ?: "H.264"
+                    // Copie pure → codec inchangé (badge exact) ;
+                    // réencodage → H.264 par construction. V3.4.1 : plus
+                    // de sonde après export (temps mort supprimé).
+                    videoCodec = if (transcode) "H.264" else task.meta.videoCodec
                 )
                 persist()
                 success = true
@@ -347,7 +355,7 @@ object FileDownloadEngine {
             persist()
             notifyUpdate()
             runCatching { dir.deleteRecursively() }
-            onOptimizeResult?.invoke(task.id, success)
+            onOptimizeResult?.invoke(task.id, success, transmuxed)
         }
     }
 
@@ -569,29 +577,42 @@ object FileDownloadEngine {
         // owner 05/12 : le .ts brut laguait dans VLC alors que le même
         // H.264 en MP4 (fichier du bot) se lisait parfaitement — le
         // conteneur était en cause (pas d'index, horloge PCR par segment).
-        // Le remux COPIE les samples sans réencoder : qualité identique,
-        // seek exact, lecture fluide (VLC téléphone/PC, galerie, app).
-        // fMP4 (init.bin) : déjà MP4, publié directement comme avant.
+        // V3.4.1 : la sonde passe AVANT l'export — son verdict (H.264 /
+        // HEVC) décide copie pure vs réencodage, et sert de badge ; plus
+        // AUCUNE sonde après (temps mort supprimé). fMP4 (init.bin) :
+        // déjà MP4, publié directement, sonde seule.
         // Échec d'export → repli V2.9.3 : le .ts est publié TEL QUEL —
         // aucune perte, jamais.
         var toPublish = combined
         var extension = if (File(dir, "init.bin").exists()) "mp4" else "ts"
+        var codecLabel: String? = null
         if (extension == "ts") {
+            // Sonde d'abord : H.264 → copie garantie ; HEVC → réencodage
+            // (seul cas où demander H.264 en sortie a un sens).
+            codecLabel = probeIsolated(context, combined)
             val mp4 = File(dir, "combined.mp4")
             task.optimizeFailed = false
             task.exportProgress = 0
             notifyUpdate()
-            val exported = runCatching {
-                NovayExport.exportToMp4(context, combined, mp4) { p ->
+            val outcome = runCatching {
+                NovayExport.exportToMp4(
+                    context,
+                    combined,
+                    mp4,
+                    transcodeToH264 = Mp4ExportPolicy.shouldTranscodeToH264(codecLabel)
+                ) { p ->
                     onExportProgress(task, p)
                 }
-            }.getOrDefault(false)
-            if (exported && Mp4ExportPolicy.acceptableOutputSize(
+            }.getOrNull()
+            if (outcome != null && outcome.success && Mp4ExportPolicy.acceptableOutputSize(
                     mp4.length(), combined.length()
                 )
             ) {
                 toPublish = mp4
                 extension = "mp4"
+                // Réencodage demandé = H.264 par construction ; copie
+                // pure = codec inchangé, le badge sonde reste exact.
+                if (codecLabel == "HEVC") codecLabel = "H.264"
             } else {
                 // Repli honnête : l'épisode part en .ts (comportement
                 // V2.9.3) — Transformer n'a pas livré un fichier sûr.
@@ -599,12 +620,9 @@ object FileDownloadEngine {
             }
             task.exportProgress = -1
             notifyUpdate()
+        } else {
+            codecLabel = probeIsolated(context, combined)
         }
-
-        // Sonde codec ISOLÉE (processus :probe) pour le badge « H.264 /
-        // HEVC » : un plantage natif de MediaExtractor y tue ce processus
-        // seulement — l'épisode, lui, est déjà publié.
-        val codecLabel = probeIsolated(context, toPublish)
 
         val baseName = HlsPlaylist.buildEpisodeFileName(
             animeTitle = meta.animeTitle,

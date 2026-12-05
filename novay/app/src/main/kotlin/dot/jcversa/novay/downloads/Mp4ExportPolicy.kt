@@ -35,4 +35,13 @@ object Mp4ExportPolicy {
         } else {
             null
         }
+
+    /**
+     * V3.4.1 : faut-il RÉENCODER vers H.264 ? Uniquement si la source
+     * est HEVC (« léger sur les appareils anciens »). Toute autre valeur
+     * (H.264, inconnue) → NON : copie pure des samples, rapide et sans
+     * perte — fixer un mime de sortie inutilement demanderait une
+     * conversion à Transformer.
+     */
+    fun shouldTranscodeToH264(codecLabel: String?): Boolean = codecLabel == "HEVC"
 }

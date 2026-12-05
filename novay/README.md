@@ -189,6 +189,14 @@ anti-Cloudflare.
     que HEVC.
   - Badge codec conservé (sonde isolée `:probe`) ; progression de
     l'optimisation visible dans la ligne de chaque épisode.
+  - **V3.4.1 (retour owner : optimisation trop lente)** : fixer
+    H.264/AAC en sortie demandait une CONVERSION à Transformer. Désormais
+    les mimes ne sont fixés QUE pour une source HEVC (réencodage
+    nécessaire) — toute autre source (H.264, inconnue) est COPIÉE sans
+    réencodage. La sonde passe AVANT l'export (elle décide) et ne tourne
+    plus après (jusqu'à 60 s de temps mort supprimés par épisode). Le
+    toast final dit ce qui s'est passé : « copie directe » ou
+    « réencodage H.264 » — diagnostic honnête sur l'appareil.
 - **V3.1** : autres catalogues (multi-sources).
 
 La sonde réseau CI (job « Sonde anime-sama », push avec `[probe]` dans le

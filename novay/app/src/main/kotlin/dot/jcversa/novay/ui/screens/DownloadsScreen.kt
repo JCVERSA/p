@@ -130,13 +130,15 @@ fun DownloadsScreen(
     }
 
     // V3.4 : résultat d'une optimisation MP4 (bouton Optimiser) → toast.
+    // V3.4.1 : le toast dit ce qui s'est VRAIMENT passé — copie directe
+    // (rapide, zéro perte) ou réencodage H.264 (source HEVC).
     DisposableEffect(toast) {
-        FileDownloadEngine.onOptimizeResult = { _, success ->
+        FileDownloadEngine.onOptimizeResult = { _, success, transmuxed ->
             toast.show(
-                if (success) {
-                    "Épisode optimisé en MP4"
-                } else {
-                    "Optimisation impossible — épisode conservé en .ts"
+                when {
+                    success && transmuxed -> "Épisode optimisé — copie directe en MP4"
+                    success -> "Épisode optimisé — réencodage H.264"
+                    else -> "Optimisation impossible — épisode conservé en .ts"
                 },
                 if (success) NovayToastTone.SUCCESS else NovayToastTone.INFO
             )
@@ -424,7 +426,9 @@ private fun DownloadRow(
     // V3.4 : épisode terminé publié en .ts → optimisable en MP4 (remux).
     val optimizable = info.isCompleted && info.meta?.isScan != true &&
         info.meta?.fileName?.endsWith(".ts", ignoreCase = true) == true
-    val optimizing = info.optimizePercent in 0..99
+    // 0..100 : à 100, la conversion est finie et la finalisation
+    // (publication) est en cours — l'écran reste honnête.
+    val optimizing = info.optimizePercent in 0..100
 
     Surface(
         shape = shape,
@@ -462,7 +466,8 @@ private fun DownloadRow(
                     val codecBadge = meta?.videoCodec
                     Text(
                         text = when {
-                            optimizing -> "Optimisation MP4 · ${info.optimizePercent} %"
+                            optimizing -> "Conversion MP4 · ${info.optimizePercent} % · " +
+                                (if (info.optimizePercent >= 100) "finalisation" else "en cours")
                             info.optimizeFailed && optimizable ->
                                 "Optimisation impossible — épisode conservé"
                             info.isCompleted && codecBadge != null -> "Prêt hors-ligne · $codecBadge"

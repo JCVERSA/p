@@ -66,4 +66,18 @@ class Mp4ExportPolicyTest {
         assertNull(Mp4ExportPolicy.targetMp4Name("Chapitre 0001.cbz"))
         assertNull(Mp4ExportPolicy.targetMp4Name("Episode"))
     }
+
+    // ── shouldTranscodeToH264 (V3.4.1) ──────────────────────────────────
+
+    @Test
+    fun `h264 ou inconnu - copie pure, jamais de reencodage inutile`() {
+        assertFalse(Mp4ExportPolicy.shouldTranscodeToH264("H.264"))
+        assertFalse(Mp4ExportPolicy.shouldTranscodeToH264(null))
+        assertFalse(Mp4ExportPolicy.shouldTranscodeToH264(""))
+    }
+
+    @Test
+    fun `hevc seul - reencodage h264 demande`() {
+        assertTrue(Mp4ExportPolicy.shouldTranscodeToH264("HEVC"))
+    }
 }
