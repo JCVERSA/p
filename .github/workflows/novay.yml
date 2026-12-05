@@ -382,5 +382,6 @@ jobs:
               say "L$LID variante $K => ${VV:-illeisible} ($(wc -c < $P.s$K)o)"
             done
           done
+          true
             fi
           done
