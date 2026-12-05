@@ -301,7 +301,7 @@ https://cdn.example.voe/720p.m3u8
     }
 
     @Test
-    fun `attribut CODECS capture (V3.4 - preference H264)`() {
+    fun `attribut CODECS capture, preference H264`() {
         val master = """
 #EXTM3U
 #EXT-X-STREAM-INF:BANDWIDTH=1400000,RESOLUTION=854x480,CODECS="avc1.42E01E,mp4a.40.2"
