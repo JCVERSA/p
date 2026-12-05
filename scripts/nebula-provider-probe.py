@@ -415,6 +415,26 @@ def probe_voiranime_homes():
             say(f"D5 script episode: {head}")
             break
 
+    # D6 : mecanique JS de resolution du lecteur (la fiche n a NI iframe
+    # NI url d hebergeur : le player est resolu au clic). On liste les
+    # scripts externes, les tetes des scripts inline porteurs, le contexte
+    # HTML brut autour du premier bouton d episode, et les appels
+    # engine/ajax du DLE.
+    srcs = re.findall(r'<script[^>]+src=["\']([^"\']+)["\']', text)
+    say(f"D6 scripts externes: {srcs[:8]}")
+    for sc in scripts:
+        low = sc.lower()
+        if len(sc) > 120 and any(k in low for k in ("episode", "player", "episode", "lecteur", "vf", "vostfr")):
+            head = " ".join(sc.strip().split())[:180]
+            say(f"D6 script inline: {head}")
+    i = text.lower().find("episode 1")
+    if i >= 0:
+        ctx = " ".join(text[max(0, i - 260):i + 120].split())
+        say(f"D6 contexte bouton episode: {ctx[:380]}")
+    ajax = sorted(set(u for u in allurls if "/engine/ajax/" in u))
+    if ajax:
+        say(f"D6 engine/ajax: {ajax[:6]}")
+
 
 if __name__ == "__main__":
     # D d abord : le plafond d annotations (~10) mange la fin, et A/B/C
