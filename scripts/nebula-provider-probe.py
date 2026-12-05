@@ -388,10 +388,14 @@ def probe_voiranime_homes():
     frames = re.findall(r"<iframe[^>]+src=[\"']([^\"']+)[\"']", text)
     say(f"D5 iframes: {[f[:90] for f in frames[:4]] or 'AUCUNE'}")
     allurls = re.findall(r"https?://[^\s\"'<>]+", text)
-    for host in ("vidzy", "luluv", "filemoon", "sibnet", "uqload", "m3u8"):
-        hits = [u for u in allurls if host in u.lower()]
-        if hits:
-            say(f"D5 urls {host}: {sorted(set(h[:90] for h in hits))[:3]}")
+    host_hits = {}
+    for u in allurls:
+        for host in ("vidzy", "luluv", "filemoon", "sibnet", "uqload", "m3u8"):
+            if host in u.lower():
+                host_hits.setdefault(host, set()).add(u[:90])
+    if host_hits:
+        parts = [f"{h}: {sorted(v)[:2]}" for h, v in host_hits.items()]
+        say(f"D5 urls hebergeurs: {' | '.join(parts)}")
     datas = re.findall(r"data-(?:embed|src|player|url|file|video|episode|lang)[a-z-]*=[\"']([^\"']+)[\"']", text, re.I)
     if datas:
         say(f"D5 data-*: {[d[:90] for d in datas[:6]]}")
@@ -413,7 +417,9 @@ def probe_voiranime_homes():
 
 
 if __name__ == "__main__":
-    for probe in (probe_franime, probe_sama, probe_nakanime, probe_voiranime_homes):
+    # D d abord : le plafond d annotations (~10) mange la fin, et A/B/C
+    # sont deja documentes par les runs precedents.
+    for probe in (probe_voiranime_homes, probe_franime, probe_sama, probe_nakanime):
         try:
             probe()
         except Exception as e:
