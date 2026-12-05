@@ -295,6 +295,8 @@ jobs:
     steps:
       - name: Preparation
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null 2>&1 || true
+          ffprobe -version 2>/dev/null | head -n 1 || echo "::error::ffprobe indisponible"
           UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
           O="https://anime-sama.to"
           curl -sS -A "$UA" --max-time 25 "$O/" -o /tmp/home.html 2>/dev/null
@@ -317,16 +319,11 @@ jobs:
           grep -oE 'class="as-carte-titre"[^>]*>[^<]{1,60}' /tmp/home1.html | head -n 4 | while IFS= read -r t; do say "titre carte => $t"; done
           grep -oE '<a class="as-carte-lien" href="[^"]+"' /tmp/home1.html | head -n 6 | while IFS= read -r t; do say "lien carte => $t"; done
 
-      # V3.4.1 : diagnostic remux lent (v2, PROFOND). Chaine COMPLETE de
-      # l app pour CHAQUE lecteur de l episode : saison -> jeton ->
-      # api/lien.php -> lecteur -> m3u8 -> segment .ts reel, puis :
-      #  - hexdump + test de synchro TS (octet 0x47 toutes les 188) ;
-      #  - cle EXT-X-KEY de la playlist (AES-128 = segments chiffres) ;
-      #  - ffprobe gourmand (probesize 100M) ;
-      #  - remux ffmpeg -c copy CHRONOMETRE + ffprobe du MP4 resultant :
-      #    codec, SAR (pixels non carres => media3 reencode au lieu de
-      #    copier, toutes versions, verifie jusqu a 1.11.1 - suspect n1
-      #    des 10-15 min par episode).
+      # V3.4.1 : diagnostic remux lent (v3). L API d annotations limite a
+      # ~10 messages : UNE annotation compacte par lecteur. ffmpeg installe
+      # en Preparation. But : codec + SAR (pixels non carres => media3
+      # reencode au lieu de copier - suspect n1 des 10-15 min par episode)
+      # + remux -c copy chronometre comme reference de vitesse.
       - name: Analyse codec et pixels d episodes reels
         run: |
           set +e
@@ -337,42 +334,40 @@ jobs:
           curl -sS -A "$UA" --max-time 30 "$SEASON" -o /tmp/season.html
           JETON=$(grep -oP 'epsJeton\s*=\s*"\K[^"]+' /tmp/season.html | head -n 1)
           IDS=$(grep -oP 'lien:\K[0-9]+' /tmp/season.html | awk '!s[$0]++' | head -n 4)
-          say "jeton => ${JETON:0:10} / lecteurs => $(echo $IDS | tr '\n' ' ')"
+          say "jeton ${JETON:0:8} / lecteurs: $(echo $IDS | tr '\n' ' ')"
           N=0
           for LID in $IDS; do
             N=$((N+1)); P=/tmp/p$N
             curl -sS -A "$UA" --max-time 20 -e "$SEASON" "$O/api/lien.php?j=$JETON&l=$LID" -o $P.json
             PLAYER=$(jq -r '.u // empty' $P.json 2>/dev/null)
-            [ -z "$PLAYER" ] && { say "lecteur $LID => pas d URL"; continue; }
-            say "lecteur $LID => $(echo "$PLAYER" | sed 's|https\?://||' | cut -c1-50)"
+            [ -z "$PLAYER" ] && { say "L$LID: pas d URL"; continue; }
+            DOM=$(echo "$PLAYER" | sed 's|https\?://||' | cut -d/ -f1)
             curl -sS -A "$UA" --max-time 25 -e "$SEASON" "$PLAYER" -o $P.html
             M3U8=$(grep -oE "https?://[^\"'\\ ]+\.m3u8[^\"'\\ ]*" $P.html | grep -iv bigbuck | grep -i master | head -n 1)
             [ -z "$M3U8" ] && M3U8=$(grep -oE "https?://[^\"'\\ ]+\.m3u8[^\"'\\ ]*" $P.html | grep -iv bigbuck | head -n 1)
-            [ -z "$M3U8" ] && { say "lecteur $LID => aucune m3u8"; continue; }
+            [ -z "$M3U8" ] && { say "L$LID $DOM: aucune m3u8"; continue; }
             curl -sS -A "$UA" --max-time 20 -e "$PLAYER" "$M3U8" -o $P.master
             VARIANT=$(grep -v '^#' $P.master | grep -v '^[[:space:]]*$' | head -n 1)
             case "$VARIANT" in http*) VURL="$VARIANT" ;; *) VURL="$(dirname "$M3U8")/$VARIANT" ;; esac
             curl -sS -A "$UA" --max-time 20 -e "$PLAYER" "$VURL" -o $P.var
-            KEY=$(grep -m1 '^#EXT-X-KEY' $P.var || true)
-            say "lecteur $LID cle => ${KEY:-aucune (clair)}"
+            KEY=$(grep -m1 '^#EXT-X-KEY' $P.var | sed 's/.*METHOD=\([A-Za-z0-9-]*\).*/\1/' || true)
             SEG=$(grep -v '^#' $P.var | grep -v '^[[:space:]]*$' | head -n 1)
             case "$SEG" in http*) SURL="$SEG" ;; *) SURL="$(dirname "$VURL")/$SEG" ;; esac
             curl -sS -A "$UA" --max-time 60 -e "$PLAYER" "$SURL" -o $P.ts
-            SZ=$(wc -c < $P.ts); say "lecteur $LID segment => ${SZ} octets"
+            SZ=$(wc -c < $P.ts)
             SYNC=$(python3 -c "d=open('$P.ts','rb').read(600); print('oui' if len(d)>565 and d[0]==0x47 and d[188]==0x47 and d[376]==0x47 and d[564]==0x47 else 'non')" 2>/dev/null)
-            say "lecteur $LID synchro TS (0x47/188) => $SYNC"
-            say "lecteur $LID tete hex => $(head -c 16 $P.ts | od -An -tx1 | tr -d ' \n')"
-            V=$(ffprobe -v error -probesize 100M -analyzeduration 100M -select_streams v:0 -show_entries stream=codec_name,width,height,sample_aspect_ratio,display_aspect_ratio,r_frame_rate -of csv=p=0 $P.ts 2>/dev/null)
-            A=$(ffprobe -v error -probesize 100M -analyzeduration 100M -select_streams a:0 -show_entries stream=codec_name,profile,sample_rate,channels -of csv=p=0 $P.ts 2>/dev/null)
-            say "lecteur $LID VIDEO ts => ${V:-illeisible}"
-            say "lecteur $LID AUDIO ts => ${A:-illeisible}"
-            T0=$(date +%s)
+            V=$(ffprobe -v error -probesize 100M -select_streams v:0 -show_entries stream=codec_name,width,height,sample_aspect_ratio,display_aspect_ratio,r_frame_rate -of csv=p=0 $P.ts 2>/dev/null | tr '\n' ' ')
+            A=$(ffprobe -v error -probesize 100M -select_streams a:0 -show_entries stream=codec_name,profile,sample_rate,channels -of csv=p=0 $P.ts 2>/dev/null | tr '\n' ' ')
+            T0=$(date +%s%N)
             ffmpeg -v error -y -i $P.ts -c copy -t 20 $P.mp4 2>/tmp/fferr
-            T1=$(date +%s)
-            if [ -s $P.mp4 ]; then
-              VM=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height,sample_aspect_ratio,display_aspect_ratio,r_frame_rate -of csv=p=0 $P.mp4 2>/dev/null)
-              say "lecteur $LID remux ffmpeg -c copy => OK en $((T1-T0))s, VIDEO mp4 => $VM"
-            else
-              say "lecteur $LID remux ffmpeg => ECHOEC $(head -c 120 /tmp/fferr | tr '\n' ' ')"
+            T1=$(date +%s%N)
+            MS=$(( (T1-T0)/1000000 ))
+            REM="remux KO: $(head -c 80 /tmp/fferr | tr '\n' ' ')"
+            [ -s $P.mp4 ] && REM="remux -c copy OK ${MS}ms"
+            SAR=$(echo "$V" | grep -oE 'N/A|[0-9]+:[0-9]+' | head -n 1)
+            VERD="SAR $SAR"
+            [ "$SAR" = "1:1" ] && VERD="SAR 1:1 copie media3 possible" || VERD="SAR != 1:1 media3 reencode"
+            say "L$LID $DOM | ${SZ}o | sync:$SYNC | cle:${KEY:-aucune} | V:${V:-?} | A:${A:-?} | $REM | $VERD"
+          done
             fi
           done
