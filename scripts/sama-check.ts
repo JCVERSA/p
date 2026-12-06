@@ -118,9 +118,11 @@ async function main() {
   listIds.slice(0, 6).forEach((id) =>
     console.log(`  liste eps${id} : ${botLists[id].length} épisode(s) — 1er : ${trunc(botLists[id][0], 80)}`)
   );
-  const parserAlive = jsStatus === 200 && listIds.length > 0;
+  // 9.20 : le bot résout via la page saison (epsJeton + api/lien.php) ;
+  // episodes.js 404 est le comportement attendu du nouveau site.
+  const parserAlive = listIds.length > 0;
   say(
-    `episodes.js (parseur bot) : ${parserAlive ? `VIVANT (${listIds.length} liste(s)) — parseur À JOUR` : `STALE (HTTP ${jsStatus === -1 ? "ERR" : jsStatus}, ${listIds.length} liste(s) parsée(s))`}`
+    `episodes (parseur bot 9.20) : ${parserAlive ? `OK (${listIds.length} liste(s) résolue(s)${jsStatus === 200 ? " via episodes.js vivant" : " via page saison + api/lien.php"})` : `KO (0 liste — page saison ET episodes.js muets)`}`
   );
 
   hr("4/5 EPISODES — voie du SITE (epsJeton + api/lien.php) + DUMP structure");
