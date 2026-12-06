@@ -367,14 +367,15 @@ export async function searchAnimeBySource(
     rawResults = await completeVoiranimeFranchises(rawResults);
     const results = rawResults;
     const withLang: SourceSearchResult[] = results.map((r) => {
-      // 9.18ooo (terrain 18/10 « ça n'a pas changé ») : sur ce catalogue, un
-      // slug NU — sans suffixe -vf — est la page VOSTFR de l'anime
-      // (convention structurelle du site). Lui donner la langue « VOSTFR »
-      // au lieu de « inconnue » : ces entrées étaient invisibles à l'écran.
-      const language = voiranimeSlugLanguage(r.slug) ?? "VOSTFR";
+      // DLE (12/2026) : la langue vient de la SONDE API faite pendant la
+      // recherche (twins ~vostfr pour les fiches mixtes) — plus de
+      // convention de slug (l ancien WordPress etait le seul a encoder
+      // la langue dans le slug). Null = fiche au-dela de la borne de
+      // sonde : visible, jamais perdue.
+      const language: SeasonLanguage = r.language ?? (r.isVf ? "VF" : null);
       return {
         title: r.title,
-        subtitle: language,
+        subtitle: language ?? "",
         url: r.url,
         slug: r.slug,
         language,

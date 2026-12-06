@@ -39,7 +39,7 @@ import {
 } from "../services/animeSources.js";
 import {
   voiranimeEpisodes,
-  voiranimeEpisodePlayer,
+  voiranimeEpisodeMirrors,
   resolveVoiranimeSeason,
   type VoiranimeEpisode
 } from "../services/voiranimeClient.js";
@@ -571,26 +571,40 @@ export async function fillVoiranimePlayers(session: AnimeSession, indices: numbe
   if (!session.voiranimeEpisodes || !session.voiranimeAnimeUrl) return;
   const lists: Record<number, string[]> = session.episodes || { 1: new Array(session.voiranimeEpisodes.length).fill("") };
   const labels = session.episodeListLabels || {};
-  let host = "voembed";
+  // DLE (12/2026) : l API episodes sert TOUS les miroirs d un coup — on
+  // remplit jusqu a 3 listes (une par hebergeur, ordre de preference :
+  // vidzy puis luluvid) : la redondance anti-perte du moteur de
+  // telechargement s applique enfin a ce catalogue (avant : 1 seul miroir).
+  const MIRROR_LISTS = [1, 2, 3];
+  for (const k of MIRROR_LISTS) {
+    lists[k] = lists[k] && lists[k].length === session.voiranimeEpisodes.length
+      ? lists[k]
+      : new Array(session.voiranimeEpisodes.length).fill("");
+  }
   try {
     for (const idx of indices) {
       const ep = session.voiranimeEpisodes[idx];
       if (!ep) continue;
-      const player = await voiranimeEpisodePlayer(ep.url);
-      if (player) {
-        lists[1][idx] = player;
-        try {
-          host = new URL(player).hostname;
-        } catch {}
-      }
+      const mirrors = await voiranimeEpisodeMirrors(ep.url);
+      MIRROR_LISTS.forEach((k, i) => {
+        const url = mirrors[i];
+        if (url) lists[k][idx] = url;
+      });
     }
   } catch {}
-  if ((lists[1] || []).some(Boolean)) {
-    // 8.78 (bug isVf) : le label VF "par construction" (audit 8.9, epoque ou
-    // seul le VF va existait dans le pipeline) mentait pour une saison
-    // VOSTFR — splitMirrorsByLanguage jettait alors le seul vrai miroir va
-    // en secondaire. La saison cablee porte sa langue REELLE (policy 8.69).
-    labels[1] = { host, language: session.selectedLanguage || "VF" };
+  // 8.78 (bug isVf) : le label VF "par construction" (audit 8.9, epoque ou
+  // seul le VF va existait dans le pipeline) mentait pour une saison
+  // VOSTFR — splitMirrorsByLanguage jettait alors le seul vrai miroir va
+  // en secondaire. La saison cablee porte sa langue REELLE (policy 8.69).
+  for (const k of MIRROR_LISTS) {
+    if ((lists[k] || []).some(Boolean)) {
+      const first = (lists[k] || []).find(Boolean) || "";
+      let host = "miroir"; // neutre (8.42 : jamais de nom de source privee)
+      try {
+        host = new URL(first).hostname;
+      } catch {}
+      labels[k] = { host, language: session.selectedLanguage || "VF" };
+    }
   }
   session.episodes = lists;
   session.episodeListLabels = labels;
@@ -934,7 +948,11 @@ async function executeQuickDownloadPipeline(
     session.pipelineStartedAt = session.pipelineStartedAt || tPlayers;
     let totalEpisodes = 0;
     if (targetSeason.isVoiranime) {
-      const vaEps = voiranimeSelectableEpisodes(await voiranimeEpisodes(targetSeason.url));
+      // DLE : la langue demandee oriente la carte (vf/vostfr) de l API
+      // episodes ; wired.language est la langue reelle de l entree choisie.
+      const vaEps = voiranimeSelectableEpisodes(
+        await voiranimeEpisodes(targetSeason.url, wired.language ?? effectiveWant)
+      );
       if (vaEps.length === 0) {
         clearUserSession(context.sender);
         return context.reply("❌ *Erreur:* Aucun épisode numéroté trouvé pour cette saison.");
@@ -1737,7 +1755,9 @@ const animeCommand: BotCommand = {
           if (selectedSeason.isVoiranime) {
             // voiranime VF season (audit 8.17): positional episode list instead
             // of nakanime episodes.js; players are resolved lazily later.
-            const vaEps = voiranimeSelectableEpisodes(await voiranimeEpisodes(selectedSeason.url));
+            const vaEps = voiranimeSelectableEpisodes(
+              await voiranimeEpisodes(selectedSeason.url, session.selectedLanguage ?? undefined)
+            );
             if (vaEps.length === 0) {
               clearUserSession(sender);
               return context.reply(`❌ *Erreur :* aucun épisode numéroté trouvé pour cette entrée. Session terminée.`);
