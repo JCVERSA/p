@@ -501,6 +501,37 @@ def probe_voiranime_homes():
         except Exception as e:
             say(f"D8 search.php ({key}): {type(e).__name__}")
 
+    # D9 : le moteur mangaplayers.js en detail - OU episodesData se
+    # remplit (endpoint AJAX ? JSON embarque ? DOM ?), sous quelle forme,
+    # et avec quels parametres. Terrain 05/12 : la page rend les listes
+    # d episodes par langue (VF 1-7 / VOSTFR 1-10) mais les onglets
+    # lecteurs (#players-list) sont vides - peuples par ce script.
+    st2, body2, _ = get(VAH + "/templates/MGV03/js/mangaplayers.js")
+    if st2 == 200:
+        mtext = body2.decode("utf-8", "replace")
+        say(f"D9 mangaplayers.js: {len(mtext) // 1024} Ko")
+        eps = sorted(set(re.findall(r"['\"](/engine/ajax/[^'\"]+)['\"]", mtext)))
+        if eps:
+            say(f"D9 endpoints: {eps[:6]}")
+        urls = sorted(set(u for u in re.findall(r"https?://[^\s'\"]+", mtext) if re.search(r"vidzy|luluv|embed|m3u8", u, re.I)))[:6]
+        if urls:
+            say(f"D9 urls hebergeurs: {urls}")
+        seen_frag = set()
+        for m in re.finditer(r"episodesData\s*(?:\[[^\]{]*\]\s*)*=", mtext):
+            frag = " ".join(mtext[m.start():m.start() + 220].split())
+            if frag not in seen_frag:
+                seen_frag.add(frag)
+                say(f"D9 remplissage episodesData: {frag[:240]}")
+        for label, pat in (
+            ("fetch", r"fetch\("),
+            ("post", r"\.post\("),
+            ("xhr", r"XMLHttpRequest"),
+            ("get/ajax", r"\$\.(?:get|ajax)"),
+        ):
+            for m in list(re.finditer(pat, mtext))[:2]:
+                frag = " ".join(mtext[max(0, m.start() - 80):m.start() + 260].split())
+                say(f"D9 appel {label}: {frag[:300]}")
+
 
 if __name__ == "__main__":
     # D d abord : le plafond d annotations (~10) mange la fin, et A/B/C
