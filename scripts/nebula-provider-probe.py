@@ -437,13 +437,18 @@ def probe_voiranime_homes():
     cand = []
     for u in srcs:
         u = u.replace("&amp;", "&")
-        if re.search(r"jquery|cdnjs|googleapis|fontawesome", u, re.I):
+        if re.search(r"jquery|cdnjs|googleapis|fontawesome|motelmute", u, re.I):
             continue
         full = u if u.startswith("http") else (VAH + u if u.startswith("/") else None)
         if full:
             cand.append(full)
+    # priorite : le moteur de lecteur (mangaplayers.js) AVANT les autres -
+    # libs3 est une bibliotheque generique (youtube/vimeo) et invoke.js
+    # une pub (403). Terrain 05/12 : cand[:3] ratait mangaplayers (5e).
+    pri = [u for u in cand if re.search(r"mangaplayers|/js/script\.js|guest\.js|serch\.js", u)]
+    cand = pri + [u for u in cand if u not in pri]
     say(f"D7 scripts a examiner: {[c[:100] for c in cand[:5]]}")
-    for full in cand[:3]:
+    for full in cand[:4]:
         st2, body2, _ = get(full, timeout=30)
         if st2 != 200:
             say(f"D7 {full.split('/')[-1][:50]}: HTTP {st2}")
@@ -462,6 +467,39 @@ def probe_voiranime_homes():
                 say(f"D7 {name}: {c[:240]}")
         else:
             say(f"D7 {name}: {len(jtext) // 1024} Ko sans marqueur")
+
+    # D8 : serch.js a revele /engine/ajax/search.php (POST) - la recherche
+    # AJAX du site, potentiellement VIVANTE alors que la page de recherche
+    # est cassee (MySQL FULLTEXT). On extrait le fetch exact puis on
+    # appelle l endpoint avec les noms de parametres plausibles.
+    st2, body2, _ = get(VAH + "/templates/MGV1/js/serch.js")
+    if st2 == 200:
+        stext = body2.decode("utf-8", "replace")
+        m = re.search(r"search\.php.{0,600}", stext, re.S)
+        if m:
+            say(f"D8 fetch serch.js: {' '.join(m.group(0).split())[:350]}")
+    for key in ("query", "story", "q"):
+        data = urllib.parse.urlencode({key: "black clover"}).encode("ascii")
+        req = urllib.request.Request(
+            VAH + "/engine/ajax/search.php",
+            data=data,
+            headers={
+                "User-Agent": UA,
+                "Content-Type": "application/x-www-form-urlencoded",
+                "X-Requested-With": "XMLHttpRequest",
+                "Referer": VAH + "/",
+                "Origin": VAH,
+            },
+        )
+        try:
+            with OPENER.open(req, timeout=20) as r:
+                resp = r.read()
+                say(f"D8 search.php ({key}): HTTP {r.status}, {len(resp)} o, {resp[:180].decode('utf-8', 'replace')!r}")
+                break
+        except urllib.error.HTTPError as e:
+            say(f"D8 search.php ({key}): HTTP {e.code}")
+        except Exception as e:
+            say(f"D8 search.php ({key}): {type(e).__name__}")
 
 
 if __name__ == "__main__":
