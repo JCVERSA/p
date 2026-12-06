@@ -563,6 +563,41 @@ def probe_voiranime_homes():
         if urls:
             say(f"D10 urls ({label}): {urls}")
 
+    # D11 : capture COMPLETE d items de recherche (contrat client : la
+    # langue est-elle portee par les resultats - badge version - ou
+    # faut-il la chercher sur la fiche ?). Aussi : structure des liens
+    # saisons soeurs d une fiche.
+    data = urllib.parse.urlencode({"query": "black clover", "page": "1"}).encode("ascii")
+    req = urllib.request.Request(
+        VAH + "/engine/ajax/search.php",
+        data=data,
+        headers={
+            "User-Agent": UA,
+            "Content-Type": "application/x-www-form-urlencoded",
+            "X-Requested-With": "XMLHttpRequest",
+            "Referer": VAH + "/",
+            "Origin": VAH,
+        },
+    )
+    try:
+        with OPENER.open(req, timeout=20) as r:
+            raw = r.read().decode("utf-8", "replace")
+        say(f"D11 search.php complet: {len(raw)} o")
+        items = re.findall(r"<div class=['\"]search-item['\"].*?(?=<div class=['\"]search-item['\"]|$)", raw, re.S)
+        say(f"D11 {len(items)} items; item 1 complet: {' '.join(items[0].split())[:700]}" if items else "D11 aucun item")
+        if len(items) > 1:
+            say(f"D11 item 2: {' '.join(items[1].split())[:400]}")
+        st2, body2, _ = get(VAH + "/manga-streaming-1/165487-black-clover-saison-1-2017.html")
+        if st2 == 200:
+            ftext = body2.decode("utf-8", "replace")
+            sis = sorted(set(re.findall(r"href=['\"](https?://voiranime\.homes[^\"]*|/manga-streaming-1/[^\"]+\.html)['\"]", ftext)))
+            say(f"D11 fiche s1 : {len(sis)} liens fiches soeurs: {[s[:70] for s in sis[:8]]}")
+            ver = re.search(r"[Vv]ersion:?\s*<[^>]*>([^<]{2,20})<", ftext)
+            if ver:
+                say(f"D11 badge version fiche s1: {ver.group(1).strip()}")
+    except Exception as e:
+        say(f"D11 exception: {type(e).__name__}: {e}")
+
 
 if __name__ == "__main__":
     # D d abord : le plafond d annotations (~10) mange la fin, et A/B/C
