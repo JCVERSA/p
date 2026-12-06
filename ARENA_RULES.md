@@ -22,27 +22,18 @@ et l'app Android NoVaY (`novay/`) — c'est la seule branche vivante.
    `JCVERSA/nebula-p` (branche `main`) — c'est LE repo de déploiement
    (`manage.sh` / commande `nebula` y fait son `git pull`). Le sync se fait
    **depuis le PC de l'owner** (le token Arena n'a PAS les droits d'écriture
-   sur nebula-p — 403 vérifié le 07/12/2026) :
+   sur nebula-p — 403 vérifié le 07/12/2026).
+
+   **Décision owner 07/12/2026 — sync COMPLET (option A)** : on pousse
+   l'arbre EN ENTIER, `novay/`, `ARENA_RULES.md` et workflows dev inclus
+   (pas de filtrage). Commande canonical (PowerShell) :
 
    ```
-   cd C:\Users\user\Desktop\nebula-p
-   git fetch https://github.com/JCVERSA/p.git arena/01a05555-p
-   git read-tree -u --reset FETCH_HEAD
-   git status
-   git commit -m "sync <version> (<résumé court>)"
-   git push origin main
+   cd C:\Users\user\Desktop\nebula-p; git fetch https://github.com/JCVERSA/p.git arena/01a05555-p; git read-tree -u --reset FETCH_HEAD; git status; git commit -m "sync <version> (<résumé court>)"; git push origin main
    ```
 
-   ⚠️ ATTENTION (depuis 12/2026) : `read-tree` prend l'arbre COMPLET d'arena.
-   Or `novay/`, `ARENA_RULES.md` et les workflows dev sont arrivés sur la
-   branche arena APRÈS le dernier sync (`9.19n`, 09/11) — nebula-p ne les a
-   jamais eus. Prochain sync tel quel = tout importer (les workflows
-   novay/pages/probe s'activeraient sur le repo de prod). Si l'on veut
-   prod = bot seul, retirer du commit avant de committer :
-   `git rm -r --cached novay ARENA_RULES.md .github/workflows/novay.yml
-   .github/workflows/novay-release.yml .github/workflows/pages.yml
-   .github/workflows/nebula-probe.yml .github/scripts`
-   (et supprimer ces dossiers du disque local pour un `git status` propre).
+   Message de commit : `sync <version> (<résumé>)` — ex. `sync 9.20
+   (episodes anime-sama page saison + client voiranime.homes DLE + defaut as)`.
 
    Puis, sur le VPS (dans le déploiement du bot) : `./manage.sh update`
    (ou `nebula update`) — pull + build + redémarrage, verrou anti-batch.
