@@ -15,6 +15,7 @@ import { animeReuseKey, lookupMediaReuse, storeMediaReuse } from "../services/me
 import { buildDownloadPage, registerDownloadPage } from "../services/downloadPage.js";
 import { formatFailedEpisodes, fastLaneMismatch } from "../services/batchRecap.js";
 import { animeProxyOptions } from "../services/scrapingProxy.js";
+import { parseSamaSeasonRefs, resolveSamaLienRefs } from "../services/samaEpisodes.js";
 import { ensureSamaOrigin, samaOrigin } from "../services/samaOrigin.js";
 import { isNakanimeUrl, nakanimeSeasons, nakanimeEpisodePlayers, nakanimeEpisodePlayersDetailed } from "../services/nakanimeClient.js"; // 8.69: dormant mirror — parse helpers only, never searched
 import { recordAnimeChoice } from "../services/animeChoices.js";
@@ -397,36 +398,67 @@ export async function parseEpisodes(jsUrl: string) {
   if (isNakanimeUrl(jsUrl)) {
     return nakanimeEpisodePlayers(jsUrl.replace(/episodes\.js$/, "").replace(/\/$/, ""));
   }
-  if (!(await isPublicFetchTarget(jsUrl, "episode list"))) return {};
-  const res = await axios.get(jsUrl, {
-    headers: {
-      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-    },
-    timeout: 8000,
-    ...animeProxyOptions()
-  });
 
-  const jsContent = res.data;
-  const regex = /(?:var|\/\/var|\/\/\/var)\s+eps(\d+)\s*=\s*\[([\s\S]*?)\]\s*;/gi;
-  let match;
-  const episodeLists: Record<number, string[]> = {};
-
-  while ((match = regex.exec(jsContent)) !== null) {
-    const listId = parseInt(match[1]);
-    const arrayStr = match[2];
-
-    const urlRegex = /'([^']+)'|"([^"]+)"/g;
-    let urlMatch;
-    const urls: string[] = [];
-    while ((urlMatch = urlRegex.exec(arrayStr)) !== null) {
-      urls.push(urlMatch[1] || urlMatch[2]);
+  // 9.20 (terrain 06/12/2026) : episodes.js est MORT (404). La page saison
+  // porte les listes (« var epsN = ["lien:NNN"] ») + epsJeton, résolues via
+  // /api/lien.php — jeton horodaté, donc page et résolution dans la même
+  // passe. Format des listes inchangé : une liste par hébergeur, un entry
+  // par épisode (le câblage aval ne bouge pas).
+  const samaSeasonUrl = jsUrl.replace(/episodes\.js.*$/, "");
+  try {
+    if (await isPublicFetchTarget(samaSeasonUrl, "season page")) {
+      const page = await axios.get(samaSeasonUrl, {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        },
+        timeout: 8000,
+        ...animeProxyOptions()
+      });
+      const refs = parseSamaSeasonRefs(String(page.data ?? ""));
+      if (refs) return await resolveSamaLienRefs(samaSeasonUrl, refs);
+      // Page muette (ni jeton ni refs) -> repli historique episodes.js.
     }
-    if (urls.length > 0) {
-      episodeLists[listId] = urls;
-    }
+  } catch (e) {
+    console.log(`[NOVABOX] page saison (episodes 9.20) indisponible : ${e instanceof Error ? e.message : e}`);
   }
 
-  return episodeLists;
+  if (!(await isPublicFetchTarget(jsUrl, "episode list"))) return {};
+  try {
+    const res = await axios.get(jsUrl, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+      },
+      timeout: 8000,
+      ...animeProxyOptions()
+    });
+
+    const jsContent = res.data;
+    const regex = /(?:var|\/\/var|\/\/\/var)\s+eps(\d+)\s*=\s*\[([\s\S]*?)\]\s*;/gi;
+    let match;
+    const episodeLists: Record<number, string[]> = {};
+
+    while ((match = regex.exec(jsContent)) !== null) {
+      const listId = parseInt(match[1]);
+      const arrayStr = match[2];
+
+      const urlRegex = /'([^']+)'|"([^"]+)"/g;
+      let urlMatch;
+      const urls: string[] = [];
+      while ((urlMatch = urlRegex.exec(arrayStr)) !== null) {
+        urls.push(urlMatch[1] || urlMatch[2]);
+      }
+      if (urls.length > 0) {
+        episodeLists[listId] = urls;
+      }
+    }
+
+    return episodeLists;
+  } catch (e) {
+    // episodes.js 404 (nouveau site) : déjà couvert par la voie page saison ;
+    // ici on rend honnêtement « aucune liste » plutôt que de crasher le wiring.
+    console.log(`[NOVABOX] episodes.js indisponible : ${e instanceof Error ? e.message : e}`);
+    return {};
+  }
 }
 
 /**

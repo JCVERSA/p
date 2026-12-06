@@ -117,19 +117,22 @@ describe("searchAnime source routing (8.69)", () => {
     expect(results[1].subtitle).toBe("VOSTFR");
   });
 
-  it("no flag → the EFFECTIVE DEFAULT (va, 8.96/9.18rrr) — as is never touched", async () => {
+  it("no flag → the EFFECTIVE DEFAULT (as, 9.20/owner 06/12) — va is never touched", async () => {
     const nakanimeSearch0 = await loadFn<ReturnType<typeof vi.fn>>("../src/bot/services/nakanimeClient.js", "nakanimeSearch");
     nakanimeSearch0.mockClear();
-    const { searchAnime } = await loadNovabox();
-    // L'instance utilisée par CE module régistry-fraîche : impl posée après.
     const voiranimeSearch = await loadFn<ReturnType<typeof vi.fn>>("../src/bot/services/voiranimeClient.js", "voiranimeSearch");
-    voiranimeSearch.mockResolvedValue([]);
+    voiranimeSearch.mockClear();
+    axiosPostMock.mockResolvedValue({ data: "<html>no results</html>" });
+    const { searchAnime } = await loadNovabox();
 
     const results = await searchAnime("vinland");
 
-    expect(results).toEqual([]); // réponse vide = la réponse (pas de bascule as)
-    expect(axiosPostMock).not.toHaveBeenCalled(); // fetch.php (as) jamais touché
-    expect(voiranimeSearch).toHaveBeenCalled(); // c'est bien va qui a cherché
+    expect(results).toEqual([]); // réponse vide = la réponse (pas de bascule va)
+    // C'est bien as (fetch.php) qui a cherché — via le retry à variantes
+    // (9.18kkk : « vinland » → variantes, toutes vides ici).
+    expect(axiosPostMock.mock.calls.length).toBeGreaterThan(0);
+    expect(axiosPostMock.mock.calls.every((c: unknown[]) => String(c[0]).includes("fetch.php"))).toBe(true);
+    expect(voiranimeSearch).not.toHaveBeenCalled(); // va jamais touché
     const nakanimeSearch = await loadFn<ReturnType<typeof vi.fn>>("../src/bot/services/nakanimeClient.js", "nakanimeSearch");
     expect(nakanimeSearch).not.toHaveBeenCalled();
   });
