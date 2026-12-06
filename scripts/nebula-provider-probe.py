@@ -532,6 +532,37 @@ def probe_voiranime_homes():
                 frag = " ".join(mtext[max(0, m.start() - 80):m.start() + 260].split())
                 say(f"D9 appel {label}: {frag[:300]}")
 
+    # D10 : L endpoint des episodes. Terrain : GET /engine/ajax/
+    # manga_episodes_api.php?id=<newsId> remplit episodesData. On
+    # l appelle pour deux fiches et on dump la forme de la reponse -
+    # c est la derniere piece du contrat client.
+    for nid, label in ((1499021, "Black Clover s2 VF+VOSTFR"), (1499044, "Zombie s1 VOSTFR")):
+        st2, body2, _ = get(f"{VAH}/engine/ajax/manga_episodes_api.php?id={nid}")
+        if st2 != 200:
+            say(f"D10 episodes api ({label}): HTTP {st2}")
+            continue
+        raw = body2.decode("utf-8", "replace")
+        say(f"D10 episodes api ({label}): HTTP 200, {len(raw)} o")
+
+        def shape(o, d=0):
+            if isinstance(o, dict):
+                if d >= 3:
+                    return "..."
+                return {k: shape(v, d + 1) for k, v in list(o.items())[:8]}
+            if isinstance(o, list):
+                return [shape(o[0], d + 1), f"x{len(o)}"] if o else []
+            if isinstance(o, str):
+                return o[:60]
+            return o
+
+        try:
+            say(f"D10 forme ({label}): {json.dumps(shape(json.loads(raw)), ensure_ascii=False)[:500]}")
+        except Exception as e:
+            say(f"D10 non-JSON ({label}, {e}): {raw[:220]!r}")
+        urls = sorted(set(u for u in re.findall(r"https?://[^\s'\"]+", raw)))[:8]
+        if urls:
+            say(f"D10 urls ({label}): {urls}")
+
 
 if __name__ == "__main__":
     # D d abord : le plafond d annotations (~10) mange la fin, et A/B/C
