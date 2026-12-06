@@ -753,8 +753,14 @@ async function extractVoeStreamFull(
     if (resp.status !== 200) return null;
     const html = typeof resp.data === "string" ? resp.data : "";
 
-    // In-page redirect hop (voe chains landing pages)
-    const loc = html.match(/window\.location\.href\s*=\s*["']([^"']+)["']/);
+    // In-page redirect hop (voe chains landing pages) — 9.21c : plusieurs
+    // formes vivantes (href =, replace(), assign(), location = "…", meta
+    // refresh). Le front d'entrée (jeremyparticipantanything → loritraining
+    // state, terrain 06/12) peut router par n'importe laquelle.
+    const loc =
+      html.match(/window\.location\.(?:href|replace|assign)\s*[=(]\s*["']([^"']+)["']/) ||
+      html.match(/(?:^|[;\n])\s*location\s*=\s*["']([^"']+)["']/) ||
+      html.match(/<meta[^>]+http-equiv=["']refresh["'][^>]+url=([^"'>]+)/i);
     if (loc && loc[1] && loc[1] !== voeUrl && depth < 3) {
       let next = loc[1];
       if (!next.startsWith("http")) {
