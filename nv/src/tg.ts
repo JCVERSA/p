@@ -94,6 +94,13 @@ export function hiddenReplyMarkup(): ReplyMarkup {
 
 export class TelegramApi {
   private offset = 0;
+  /**
+   * 9.37 (P2) : file_id Telegram par URL d'affiche — un envoi réussi par URL
+   * fournit un file_id ; le renvoyer fait servir la photo par Telegram
+   * SANS retélécharger l'URL (réponse plus rapide, moins de requêtes).
+   * Plafond mémoire 200 (FIFO) ; en cas de file_id refusé → repli URL.
+   */
+  private readonly photoFileIds = new Map<string, string>();
 
   constructor(private readonly token: string) {}
 
@@ -292,8 +299,25 @@ export class TelegramApi {
     caption: string,
     keyboard?: { inline_keyboard: TgButton[][] },
   ): Promise<TgMessage | null> {
+    // 9.37 (P2) : file_id connu → envoi instantané (zéro re-téléchargement).
+    const fileId = this.photoFileIds.get(photoUrl);
+    if (fileId) {
+      try {
+        return await this.enqueue(() =>
+          this.call<TgMessage>("sendPhoto", {
+            chat_id: chatId,
+            photo: fileId,
+            caption,
+            parse_mode: "HTML",
+            ...(keyboard ? { reply_markup: keyboard } : {}),
+          }),
+        );
+      } catch {
+        // file_id expiré/invalide → repli URL (comportement d'origine).
+      }
+    }
     try {
-      return await this.enqueue(() =>
+      const message = await this.enqueue(() =>
         this.call<TgMessage>("sendPhoto", {
           chat_id: chatId,
           photo: photoUrl,
@@ -302,6 +326,17 @@ export class TelegramApi {
           ...(keyboard ? { reply_markup: keyboard } : {}),
         }),
       );
+      // Mémorise le file_id de la plus grande taille renvoyé par Telegram.
+      const sizes = (message as { photo?: Array<{ file_id?: string; width?: number }> }).photo;
+      const best = Array.isArray(sizes) ? sizes[sizes.length - 1]?.file_id : undefined;
+      if (typeof best === "string" && best.length > 0) {
+        this.photoFileIds.set(photoUrl, best);
+        if (this.photoFileIds.size > 200) {
+          const oldest = this.photoFileIds.keys().next().value;
+          if (oldest !== undefined) this.photoFileIds.delete(oldest);
+        }
+      }
+      return message;
     } catch {
       return null;
     }
@@ -340,18 +375,70 @@ export class TelegramApi {
     }
   }
 
-  /** Envoi direct d'un fichier (limite Bot API : 50 Mo). */
+  /**
+   * Envoi direct d'un fichier (limite Bot API : 50 Mo).
+   *
+   * 9.37 (P4 — mémoire) : AVANT, readFileSync chargeait TOUT le fichier en
+   * RAM (puis une copie dans le Blob : ~2× la taille en pointe). Maintenant
+   * le corps multipart est un FLUX : préambule + morceaux du fichier +
+   * épilogue, Content-Length exact — mémoire constante (~64 Ko) quel que
+   * soit le fichier. File d'envoi conservée ; 429 respecté (retry_after,
+   * un seul nouvel essai) comme le reste de l'adaptateur.
+   */
   async sendDocument(chatId: number, filePath: string, filename: string): Promise<boolean> {
     const fs = await import("fs");
-    const buffer = fs.readFileSync(filePath);
-    const form = new FormData();
-    form.append("chat_id", String(chatId));
-    const blob = new Blob([new Uint8Array(buffer)], { type: "video/mp4" });
-    form.append("document", blob, filename);
+    const { Readable } = await import("stream");
+    let size: number;
     try {
-      const res = await this.enqueue(() =>
-        fetch(`${API_BASE}/bot${this.token}/sendDocument`, { method: "POST", body: form }),
+      size = fs.statSync(filePath).size;
+    } catch {
+      return false;
+    }
+    const boundary = `----nvForm${Date.now().toString(16)}`;
+    // filename ASCII sûr + forme RFC 5987 pour l'Unicode (comme contentDisposition).
+    const asciiName = filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\\r\n]/g, "_");
+    const preamble = Buffer.from(
+      `--${boundary}\r\n` +
+        `Content-Disposition: form-data; name="chat_id"\r\n\r\n${chatId}\r\n` +
+        `--${boundary}\r\n` +
+        `Content-Disposition: form-data; name="document"; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(filename)}\r\n` +
+        `Content-Type: video/mp4\r\n\r\n`,
+      "utf8",
+    );
+    const postamble = Buffer.from(`\r\n--${boundary}--\r\n`, "utf8");
+    const totalLength = preamble.length + size + postamble.length;
+    const makeBody = (): ReadableStream => {
+      async function* gen(): AsyncGenerator<Buffer> {
+        yield preamble;
+        for await (const chunk of fs.createReadStream(filePath, { highWaterMark: 1 << 16 })) {
+          yield chunk as Buffer;
+        }
+        yield postamble;
+      }
+      return Readable.toWeb(Readable.from(gen())) as unknown as ReadableStream;
+    };
+    const post = () =>
+      this.enqueue(() =>
+        fetch(`${API_BASE}/bot${this.token}/sendDocument`, {
+          method: "POST",
+          headers: {
+            "Content-Type": `multipart/form-data; boundary=${boundary}`,
+            "Content-Length": String(totalLength),
+          },
+          body: makeBody() as unknown as BodyInit,
+          duplex: "half",
+        } as RequestInit),
       );
+    try {
+      let res = await post();
+      // 9.37 : flood → délai annoncé respecté, UN seul nouvel essai.
+      if (res.status === 429) {
+        const probe: any = await res.json().catch(() => null);
+        const wait = parseRetryAfterMs(String(probe?.description || ""));
+        console.warn(`[nv] Telegram flood (document) — nouvel essai dans ${Math.round(wait / 1000)} s`);
+        await new Promise((r) => setTimeout(r, wait));
+        res = await post();
+      }
       const data: any = await res.json().catch(() => null);
       return Boolean(res.ok && data?.ok);
     } catch {

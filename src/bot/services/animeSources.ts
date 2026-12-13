@@ -65,6 +65,12 @@ export interface SourceSearchResult {
   title: string;
   subtitle: string;
   url: string;
+  /**
+   * 9.37 (nv P2) : vignette LUE sur la page catalogue (as) — additive et
+   * optionnelle : les consommateurs existants l'ignorent, le bot nv
+   * l'affiche (inline sans AUCUNE requête supplémentaire).
+   */
+  posterUrl?: string;
   /** Structural language of the entry (va slugs — toujours renseignée :
    * slug nu = page VOSTFR, 9.18ooo) — null when the catalog does not
    * encode language at the entry level (as results). */
@@ -455,7 +461,16 @@ export function searchSamaCatalog(entries: SamaCatalogEntry[], query: string): S
     if (nt === nq) score = 4;
     else if (nt.startsWith(nq)) score = 3;
     else if (words.every((w) => new RegExp(`(?:^| )${w}`).test(nt))) score = 2;
-    scored.push({ r: { title: e.title, subtitle: e.subtitle, url: e.url, language: null }, score });
+    scored.push({
+      r: {
+        title: e.title,
+        subtitle: e.subtitle,
+        url: e.url,
+        language: null,
+        ...(e.posterUrl ? { posterUrl: e.posterUrl } : {}),
+      },
+      score,
+    });
   }
   scored.sort((a, b) => b.score - a.score || a.r.title.localeCompare(b.r.title));
   return scored.slice(0, 20).map((x) => x.r);
