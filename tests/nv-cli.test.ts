@@ -21,7 +21,7 @@ const repo = process.cwd();
 const sh = (cmd: string, opts: Record<string, string> = {}): { stdout: string; stderr: string; status: number } => {
   try {
     const stdout = execSync(cmd, { cwd: repo, encoding: "utf-8", env: { ...process.env, ...opts }, timeout: 20_000 });
-    return { stdout, status: 0 };
+    return { stdout, stderr: "", status: 0 };
   } catch (e) {
     const err = e as { stdout?: string; stderr?: string; status?: number };
     return { stdout: String(err.stdout || ""), stderr: String(err.stderr || ""), status: err.status ?? 1 };
