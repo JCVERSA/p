@@ -31,6 +31,7 @@ import {
 } from "./delivery.js";
 import { getTempDownload, listTempRecords, touchTempDownload } from "../../src/bot/tempDownloadManager.js";
 import { collectMirrorQualityTracks } from "../../src/bot/services/animeStreamExtractor.js";
+import { NV_MARK, bar, cut, esc, fmtMB, kv } from "./ui.js";
 
 /**
  * nv — BOT ENFANT (process séparé lancé par le superviseur).
@@ -88,6 +89,13 @@ interface NvChatSession {
     sizesMB: Record<string, number>;
     hosts: string[];
   };
+  /**
+   * 9.25 (Premium Dark) : l'ÉCRAN VIVANT — un seul message par parcours,
+   * édité en place (texte OU photo-fiche). Fini l'empilement de messages.
+   */
+  screen?: { messageId: number; kind: "text" | "photo" };
+  /** Affiche de l'animé courant (URL, null = absente/vérifiée). */
+  posterUrl?: string | null;
 }
 
 const sessions = new Map<number, NvChatSession>();
@@ -121,29 +129,53 @@ const truncate = (text: string, max: number): string => (text.length > max ? `${
 // Rendu des écrans (boutons + retours contextuels)
 // ─────────────────────────────────────────────────────────────────────────────
 
-const closeRow: TgButton[] = [{ text: "✖️ Fermer", callback_data: encodeCb({ scope: "cancel" }) }];
+const closeRow: TgButton[] = [{ text: "✖ Fermer", callback_data: encodeCb({ scope: "cancel" }) }];
 
-async function sendScreen(chatId: number, text: string, rows: TgButton[][]): Promise<void> {
-  await api.sendMessage(chatId, text, inlineKeyboard([...rows, closeRow]));
+/**
+ * 9.25 : ENVOIE l'écran vivant (un message unique par parcours) et le suit
+ * en session — tous les écrans suivants l'ÉDITENT au lieu d'empiler.
+ */
+async function sendScreen(chatId: number, chat: NvChatSession, text: string, rows: TgButton[][]): Promise<number> {
+  const message = await api.sendMessage(chatId, text, inlineKeyboard([...rows, closeRow]));
+  chat.screen = { messageId: message.message_id, kind: "text" };
+  return message.message_id;
 }
 
-async function editScreen(chatId: number, messageId: number, text: string, rows: TgButton[][]): Promise<void> {
-  await api.editMessageText(chatId, messageId, text, inlineKeyboard([...rows, closeRow]));
+/**
+ * 9.25 : ÉDITE l'écran vivant — légende si c'est une fiche photo, texte
+ * sinon. Si l'édition échoue (message trop ancien/supprimé), l'écran est
+ * renvoyé proprement : jamais de parcours bloqué.
+ */
+async function editScreen(chatId: number, chat: NvChatSession, messageId: number, text: string, rows: TgButton[][]): Promise<void> {
+  const keyboard = inlineKeyboard([...rows, closeRow]);
+  if (chat.screen?.messageId === messageId && chat.screen.kind === "photo") {
+    if (await api.editMessageCaption(chatId, messageId, text, keyboard)) return;
+    await sendScreen(chatId, chat, text, rows);
+    return;
+  }
+  if (await api.editMessageText(chatId, messageId, text, keyboard)) {
+    chat.screen = { messageId, kind: "text" };
+    return;
+  }
+  await sendScreen(chatId, chat, text, rows);
 }
 
-async function showMenu(chatId: number, messageId?: number): Promise<void> {
+async function showMenu(chatId: number, chat: NvChatSession, messageId?: number): Promise<void> {
   const rows: TgButton[][] = [];
   if (env.publicUrl) rows.push([{ text: "📊 Dashboard", url: `${env.publicUrl}/` }]);
   rows.push([
-    { text: "📥 État de la file", callback_data: encodeCb({ scope: "status" }) },
-    { text: "🧹 Purger", callback_data: encodeCb({ scope: "purge" }) },
+    { text: "📥 File & liens", callback_data: encodeCb({ scope: "status" }) },
+    { text: "🧹 Purge", callback_data: encodeCb({ scope: "purge" }) },
   ]);
   const text =
-    `👋 <b>nv</b> — ton bot privé d'anime\n\n` +
-    `Écris simplement le nom d'un anime (sans commande) — ou tape <b>/</b> pour les commandes.\n` +
-    `VF par défaut · sélection multiple · liens livrés épisode par épisode.`;
-  if (messageId) await editScreen(chatId, messageId, text, rows);
-  else await sendScreen(chatId, text, rows);
+    `${NV_MARK} · <i>anime, en privé</i>\n\n` +
+    `Tape le <b>nom d'un animé</b> — tout le reste est guidé.\n\n` +
+    `🟣 VF par défaut, bascule VOSTFR en un clic\n` +
+    `⚫ Sélection multiple · plages · lot\n` +
+    `⚡ Chaque épisode livré dès qu'il est prêt\n` +
+    `⚖️ Qualité réelle vérifiée sur le fichier`;
+  if (messageId) await editScreen(chatId, chat, messageId, text, rows);
+  else await sendScreen(chatId, chat, text, rows);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -180,7 +212,7 @@ async function startSearch(chatId: number, query: string): Promise<void> {
     }
     const extra =
       results.length > MAX_RESULT_BUTTONS ? `\n(+${results.length - MAX_RESULT_BUTTONS} autres — affine ta recherche)` : "";
-    await sendScreen(chatId, `${results.length} résultat(s) — choisis :${extra}`, rows);
+    await sendScreen(chatId, chat, `${results.length} résultat(s) — choisis :${extra}`, rows);
   } catch (e: any) {
     await api.sendMessage(chatId, `❌ Erreur de recherche : ${truncate(String(e?.message || e), 120)}`);
   }
@@ -246,7 +278,7 @@ async function showSeasons(chatId: number, chat: NvChatSession, note?: string): 
     `🎬 <b>${truncate(novabox.animeTitle, 50)}</b>\n` +
     `Version : <b>${langFlag(novabox.selectedLanguage)}</b> · ${seasons.length} saison(s) — choisis :` +
     (note ? `\nℹ️ ${truncate(note, 120)}` : "");
-  await sendScreen(chatId, text, rows);
+  await sendScreen(chatId, chat, text, rows);
 }
 
 async function switchLang(chatId: number, chat: NvChatSession, lang: "VF" | "VOSTFR"): Promise<void> {
@@ -336,8 +368,8 @@ async function showEpisodeGrid(chatId: number, chat: NvChatSession, page: number
     `🎬 <b>${truncate(novabox.animeTitle, 40)}</b>\n` +
     `📖 ${novabox.selectedSeason?.name ?? "—"} · ${langFlag(novabox.selectedLanguage)} · ${total} épisodes\n` +
     (sel > 0 ? `☑️ ${sel} sélectionné(s) — puis <b>Lancer</b>` : `Tape les épisodes à télécharger`);
-  if (messageId) await editScreen(chatId, messageId, text, rows);
-  else await sendScreen(chatId, text, rows);
+  if (messageId) await editScreen(chatId, chat, messageId, text, rows);
+  else await sendScreen(chatId, chat, text, rows);
 }
 
 async function showQualityScreen(chatId: number, chat: NvChatSession, messageId: number): Promise<void> {
@@ -383,7 +415,7 @@ async function showQualityScreen(chatId: number, chat: NvChatSession, messageId:
       scan.labels.length === 1
         ? `Qualité réelle de la source : <b>${scan.labels[0]}</b> — la source ne sert qu'UN flux pour cet épisode.\n<i>L'étiquette du fichier livré sera exacte.</i>`
         : `Qualités réellement servies par la source (sondées) :\n${scan.labels.map((l) => `• <b>${l}</b>${scan!.sizesMB[l] ? ` — ~${scan!.sizesMB[l]} Mo` : ""}`).join("\n")}`;
-    await editScreen(chatId, messageId, `${header}Quelle qualité ?\n${qualityText}`, rows);
+    await editScreen(chatId, chat, messageId, `${header}Quelle qualité ?\n${qualityText}`, rows);
     return;
   }
 
@@ -400,6 +432,7 @@ async function showQualityScreen(chatId: number, chat: NvChatSession, messageId:
   ];
   await editScreen(
     chatId,
+    chat,
     messageId,
     `${header}Quelle qualité ?\n<i>⚠️ Qualités réelles non lisibles (playlist protégée) — l'étiquette est vérifiée sur le fichier livré, corrigée honnêtement si la source ment.</i>`,
     rows,
@@ -580,56 +613,66 @@ async function trySendFile(chatId: number, outcome: { filename: string; download
 // État & purge (coffre novabox)
 // ─────────────────────────────────────────────────────────────────────────────
 
-async function showStatus(chatId: number, messageId?: number): Promise<void> {
+async function showStatus(chatId: number, chat: NvChatSession, messageId?: number): Promise<void> {
   const stats = nvDeliveryStats();
   const jobs = nvRecentJobs();
-  const lines: string[] = ["📥 <b>État de nv</b>", ""];
+  const lines: string[] = [`${NV_MARK} 📥 <b>File &amp; coffre</b>`, ""];
   const running = jobs.find((j) => j.status === "downloading" || j.status === "packaging");
   if (running) {
     const done = running.episodes.filter((e) => e.status === "completed").length;
-    lines.push(`▶️ En cours : <b>${truncate(running.animeTitle, 30)}</b> · ${done}/${running.totalEpisodes} ép.`);
+    const pct = Math.round((done / Math.max(1, running.totalEpisodes)) * 100);
+    lines.push(kv("▶️", `<b>${esc(cut(running.animeTitle, 30))}</b> · ${done}/${running.totalEpisodes} ép.`));
+    lines.push(`${bar(pct)} ${pct} %`);
   } else {
-    lines.push("▶️ Rien en cours");
+    lines.push("▶️ Aucun lot en cours");
   }
-  lines.push(`🔗 Liens actifs : ${stats.links} · 💾 Coffre : ${Math.round(stats.totalMB)} Mo`);
+  lines.push("");
+  lines.push(kv("🔗", `Liens actifs : <b>${stats.links}</b> · 30 min glissantes`));
+  lines.push(kv("💾", `Coffre : <b>${fmtMB(stats.totalMB)}</b>`));
   if (jobs.length > 0) {
-    lines.push("", "📜 Derniers lots :");
+    lines.push("", "<i>Derniers lots</i>");
     for (const job of jobs.slice(0, 3)) {
       const done = job.episodes.filter((e) => e.status === "completed").length;
-      lines.push(`• ${truncate(job.animeTitle, 24)} · ${job.season} · ${done}/${job.totalEpisodes} — ${job.status}`);
+      const state = job.status === "completed" ? "✅" : job.status === "failed" ? "❌" : "▶️";
+      lines.push(`${state} ${esc(cut(job.animeTitle, 24))} · ${esc(job.season)} · ${done}/${job.totalEpisodes}`);
     }
   }
   const rows: TgButton[][] = [
-    [{ text: "🧹 Purger", callback_data: encodeCb({ scope: "purge" }) }],
-    [{ text: "🏠 Menu", callback_data: encodeCb({ scope: "menu" }) }],
-  ];
-  if (messageId) await editScreen(chatId, messageId, lines.join("\n"), rows);
-  else await sendScreen(chatId, lines.join("\n"), rows);
-}
-
-async function showPurgeConfirm(chatId: number, messageId?: number): Promise<void> {
-  const stats = nvDeliveryStats();
-  const text =
-    `🧹 <b>Purger les téléchargements ?</b>\n\n` +
-    `• ${stats.links} lien(s) actif(s) · ${Math.round(stats.totalMB)} Mo au coffre\n\n` +
-    `⚠️ Un lot EN COURS n'est pas annulable (ses épisodes peuvent être différés).`;
-  const rows: TgButton[][] = [
+    [{ text: "🔄 Actualiser", callback_data: encodeCb({ scope: "status" }) }],
     [
-      { text: "🗑 Oui, purger", callback_data: encodeCb({ scope: "purge!" }) },
-      { text: "✖️ Non", callback_data: encodeCb({ scope: "cancel" }) },
+      { text: "🧹 Purger", callback_data: encodeCb({ scope: "purge" }) },
+      { text: "◆ Menu", callback_data: encodeCb({ scope: "menu" }) },
     ],
   ];
-  if (messageId) await editScreen(chatId, messageId, text, rows);
-  else await sendScreen(chatId, text, rows);
+  if (messageId) await editScreen(chatId, chat, messageId, lines.join("\n"), rows);
+  else await sendScreen(chatId, chat, lines.join("\n"), rows);
 }
 
-async function runPurge(chatId: number, messageId: number): Promise<void> {
+async function showPurgeConfirm(chatId: number, chat: NvChatSession, messageId?: number): Promise<void> {
+  const stats = nvDeliveryStats();
+  const text =
+    `${NV_MARK} 🧹 <b>Purge du coffre</b>\n\n` +
+    `• ${stats.links} lien(s) actif(s) · ${fmtMB(stats.totalMB)} au coffre\n` +
+    `• Un lot EN COURS n'est pas annulable (ses épisodes peuvent être différés).\n\n` +
+    `<i>Immédiat et irréversible.</i>`;
+  const rows: TgButton[][] = [
+    [
+      { text: "🔴 Purger maintenant", callback_data: encodeCb({ scope: "purge!" }) },
+      { text: "Annuler", callback_data: encodeCb({ scope: "cancel" }) },
+    ],
+  ];
+  if (messageId) await editScreen(chatId, chat, messageId, text, rows);
+  else await sendScreen(chatId, chat, text, rows);
+}
+
+async function runPurge(chatId: number, chat: NvChatSession, messageId: number): Promise<void> {
   const result = nvPurge();
   await api.editMessageText(
     chatId,
     messageId,
-    `🧹 <b>Purgé.</b>\n${result.freedMB} Mo libérés · ${result.deletedCount} élément(s) retiré(s).`,
+    `${NV_MARK} 🧹 <b>Purge effectuée</b>\n${fmtMB(result.freedMB)} libérés · ${result.deletedCount} élément(s) retiré(s).`,
   );
+  chat.screen = undefined;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -651,40 +694,40 @@ async function handleMessage(chatId: number, text: string): Promise<void> {
   const cmd = trimmed.split(/[\s@]/)[0].toLowerCase();
 
   if (cmd === "/start" || cmd === "/menu") {
-    await showMenu(chatId);
+    await showMenu(chatId, chat);
     return;
   }
   if (cmd === "/aide" || cmd === "/help") {
     await api.sendMessage(
       chatId,
-      `ℹ️ <b>nv — mode d'emploi</b>\n\n` +
-        `1. Écris le nom d'un anime — <b>VF par défaut</b> (bascule 🇯🇵 possible aux écrans saisons).\n` +
-        `2. Tape les épisodes dans la grille (sélection multiple), ou <b>📦 Tout</b> / <b>🔢 Plage</b> (1-12).\n` +
-        `3. Choisis la qualité — chaque épisode est livré <b>dès qu'il est prêt</b> (lien 30 min).\n` +
-        `4. L'étiquette qualité est <b>vérifiée sur le fichier</b> et corrigée si la source ment.\n\n` +
+      `${NV_MARK} <b>Mode d'emploi</b>\n\n` +
+        `1️⃣ Écris le nom d'un animé — <b>VF par défaut</b>, bascule 🇯🇵 aux écrans saisons.\n` +
+        `2️⃣ Choisis les épisodes dans la grille (sélection multiple, <b>Tout</b>, <b>Plage</b> 1-12).\n` +
+        `3️⃣ Choisis la qualité — chaque épisode arrive <b>dès qu'il est prêt</b> (lien 30 min).\n` +
+        `4️⃣ L'étiquette qualité est <b>vérifiée sur le fichier livré</b>, corrigée si la source ment.\n\n` +
         `Commandes : /etat · /purge · /annuler`,
     );
     return;
   }
   if (cmd === "/etat" || cmd === "/status") {
-    await showStatus(chatId);
+    await showStatus(chatId, chat);
     return;
   }
   if (cmd === "/purge") {
-    await showPurgeConfirm(chatId);
+    await showPurgeConfirm(chatId, chat);
     return;
   }
   if (cmd === "/annuler" || cmd === "/cancel") {
     sessions.delete(chatId);
-    await api.sendMessage(chatId, "✖️ Recherche annulée. Écris le nom d'un anime pour recommencer.");
+    await api.sendMessage(chatId, "◆ Annulé — le nom d'un animé suffit pour recommencer.");
     return;
   }
   if (cmd === "/ping") {
-    await api.sendMessage(chatId, "🏓 pong");
+    await api.sendMessage(chatId, "◆ pong");
     return;
   }
   if (trimmed.startsWith("/")) {
-    await api.sendMessage(chatId, "Commande inconnue — tape / pour voir la liste, ou écris juste le nom d'un anime.");
+    await api.sendMessage(chatId, "◆ Commande inconnue — tape / pour la liste, ou envoie un nom d'animé.");
     return;
   }
   if (chat.awaitRange) {
@@ -772,7 +815,7 @@ async function handleCallback(chatId: number, messageId: number, data: string, c
         await api.answerCallbackQuery(callbackId);
         if (cb.to === "res") {
           if ((chat.novabox?.searchResults ?? []).length > 1) await startSearch(chatId, chat.novabox?.userSearchQuery || "anime");
-          else await showMenu(chatId, messageId);
+          else await showMenu(chatId, chat, messageId);
         } else if (cb.to === "lang" || cb.to === "sez") {
           await showSeasons(chatId, chat);
         } else {
@@ -781,23 +824,23 @@ async function handleCallback(chatId: number, messageId: number, data: string, c
         return;
       case "menu":
         await api.answerCallbackQuery(callbackId);
-        await showMenu(chatId, messageId);
+        await showMenu(chatId, chat, messageId);
         return;
       case "status":
         await api.answerCallbackQuery(callbackId);
-        await showStatus(chatId, messageId);
+        await showStatus(chatId, chat, messageId);
         return;
       case "purge":
         await api.answerCallbackQuery(callbackId);
-        await showPurgeConfirm(chatId, messageId);
+        await showPurgeConfirm(chatId, chat, messageId);
         return;
       case "purge!":
         await api.answerCallbackQuery(callbackId, "Purge…");
-        await runPurge(chatId, messageId);
+        await runPurge(chatId, chat, messageId);
         return;
       case "cancel":
         sessions.delete(chatId);
-        await api.editMessageText(chatId, messageId, "✖️ Fermé. Écris le nom d'un anime (ou /start).");
+        await api.editMessageText(chatId, messageId, "◆ Fermé — le nom d'un animé suffit pour relancer.");
         return;
     }
   } catch (e: any) {
