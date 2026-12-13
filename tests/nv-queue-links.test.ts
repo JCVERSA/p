@@ -58,13 +58,20 @@ describe("nv — DownloadQueue : STRICTEMENT sérialisée", () => {
     const { DownloadQueue } = await import("../nv/src/queue.js");
     const q = new DownloadQueue(10);
     const done: string[] = [];
-    let releaseActive: (() => void) | null = null;
-    q.enqueue({ id: "active", label: "a", run: () => new Promise<void>((r) => (releaseActive = r)) });
-    q.enqueue({ id: "p1", label: "p1", run: async () => done.push("p1") });
-    q.enqueue({ id: "p2", label: "p2", run: async () => done.push("p2") });
+    const release: { fn: (() => void) | null } = { fn: null };
+    q.enqueue({
+      id: "active",
+      label: "a",
+      run: () =>
+        new Promise<void>((r: () => void) => {
+          release.fn = r;
+        }),
+    });
+    q.enqueue({ id: "p1", label: "p1", run: async () => void done.push("p1") });
+    q.enqueue({ id: "p2", label: "p2", run: async () => void done.push("p2") });
     await new Promise((r) => setTimeout(r, 20));
     expect(q.clear()).toBe(2); // les 2 en attente abandonnées
-    releaseActive?.();
+    release.fn?.();
     await new Promise((r) => setTimeout(r, 50));
     expect(done).toEqual([]); // jamais exécutées
     expect(q.list().queued).toHaveLength(0);
