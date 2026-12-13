@@ -812,4 +812,29 @@ describe("nv — 9.37 : performance & stabilité (P1 réactivité, P2 inline)", 
     expect(tgSrc).toContain('"Content-Length"'); // multipart exact, mémoire constante
   });
 });
+
+describe("nv — 9.38 : recherche sur le PRINCIPAL d'abord + éditions sous budget", () => {
+  it("recherche : .tv demandé DIRECTEMENT en premier (la résolution n'est qu'un secours)", async () => {
+    const src = fs.readFileSync(path.join(repoRootDir, "src", "bot", "services", "animeSources.ts"), "utf-8");
+    // Terrain : le cache de résolution portait un domaine coquille (9659 o)
+    // → « Recherche impossible » alors que Trends (.tv direct) marchait.
+    expect(src).toContain("const primary = samaPrimaryOrigin();");
+    expect(src).toContain("bases.push(resolved)");
+    expect(src).toContain('throw (lastError instanceof Error');
+  });
+
+  it("éditions : gel après 429 + espacement minimal (fin des cascades de flood)", async () => {
+    const tgSrc = fs.readFileSync(path.join(repoRootDir, "nv", "src", "tg.ts"), "utf-8");
+    expect(tgSrc).toContain("editsFrozenUntil");
+    expect(tgSrc).toContain("EDIT_MIN_SPACING_MS = 300");
+    expect(tgSrc).toContain("this.freezeEdits(description);");
+    // Une édition gelée rend true : JAMAIS de repli sendMessage (ça
+    // aggraverait le flood — terrain : ~70 « flood (editMessageText) »).
+    expect(tgSrc).toContain("if (!this.editGate()) return true;");
+    // La sonde du résolveur rejette une coquille 200 sans lien catalogue.
+    const originSrc = fs.readFileSync(path.join(repoRootDir, "src", "bot", "services", "samaOrigin.ts"), "utf-8");
+    expect(originSrc).toContain("probeSamaContent");
+    expect(originSrc).toContain('verdict === "reject"');
+  });
+});
 });

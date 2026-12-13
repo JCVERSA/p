@@ -113,6 +113,36 @@ export class TelegramApi {
   private sendChain: Promise<unknown> = Promise.resolve();
   private lastSendAt = 0;
   private static readonly SEND_SPACING_MS = 1100;
+  /**
+   * 9.38 (terrain : ~70 « Telegram flood — nouvel essai (editMessageText) »
+   * d'affilée) : les ÉDITIONS partaient hors budget — Telegram compte edits
+   * ET sends dans le même débit par chat. Désormais :
+   *   - gel : après UN 429 sur une édition, toutes les éditions suivantes
+   *     sont SILENCIEUSEMENT ignorées pendant le retry_after annoncé (elles
+   *     sont toutes non essentielles : progression, rafraîchissement — les
+   *     LIENS et réponses restent prioritaires via la file d'envoi) ;
+   *   - espacement minimal (300 ms) entre éditions ;
+   *   - une édition ignorée rend true (« rien à faire ») : l'appelant ne
+   *     retombe JAMAIS sur un sendMessage de secours qui aggraverait le
+   *     flood (le contenu réapparaît à l'édition suivante).
+   */
+  private editsFrozenUntil = 0;
+  private lastEditAt = 0;
+  private static readonly EDIT_MIN_SPACING_MS = 300;
+
+  private editGate(): boolean {
+    const now = Date.now();
+    if (now < this.editsFrozenUntil) return false;
+    if (now - this.lastEditAt < TelegramApi.EDIT_MIN_SPACING_MS) return false;
+    this.lastEditAt = now;
+    return true;
+  }
+
+  private freezeEdits(description: string): void {
+    const wait = parseRetryAfterMs(description);
+    this.editsFrozenUntil = Math.max(this.editsFrozenUntil, Date.now() + wait);
+    console.warn(`[nv] Telegram flood — éditions gelées ${Math.round(wait / 1000)} s (débit laissé aux réponses et liens)`);
+  }
 
   private enqueue<T>(task: () => Promise<T>): Promise<T> {
     const run = async (): Promise<T> => {
@@ -204,6 +234,7 @@ export class TelegramApi {
   }
 
   async editMessageText(chatId: number, messageId: number, text: string, keyboard?: { inline_keyboard: TgButton[][] }): Promise<boolean> {
+    if (!this.editGate()) return true; // gel/espacement : édition non essentielle, ignorée
     try {
       await this.call("editMessageText", {
         chat_id: chatId,
@@ -218,6 +249,12 @@ export class TelegramApi {
       const description = String(e?.message || "");
       // « message is not modified » — édition trop rapprochée : ignorer.
       if (description.includes("message is not modified")) return true;
+      // 9.38 : flood → GEL des éditions (jamais de repli sendMessage qui
+      // surchargerait encore — l'écran sera rafraîchi à la prochaine).
+      if (e instanceof TelegramError && (e.httpStatus === 429 || /too many requests/i.test(description))) {
+        this.freezeEdits(description);
+        return true;
+      }
       return false;
     }
   }
@@ -349,6 +386,7 @@ export class TelegramApi {
     caption: string,
     keyboard?: { inline_keyboard: TgButton[][] },
   ): Promise<boolean> {
+    if (!this.editGate()) return true; // gel/espacement : édition non essentielle, ignorée
     try {
       await this.call("editMessageCaption", {
         chat_id: chatId,
@@ -361,6 +399,10 @@ export class TelegramApi {
     } catch (e: any) {
       const description = String(e?.message || "");
       if (description.includes("message is not modified")) return true;
+      if (e instanceof TelegramError && (e.httpStatus === 429 || /too many requests/i.test(description))) {
+        this.freezeEdits(description);
+        return true;
+      }
       return false;
     }
   }

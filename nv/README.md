@@ -212,6 +212,22 @@ seul nouvel essai 1,5 s plus tard (refus de la source : jamais retentis) ;
 Content-Length exact — ~64 Ko constants au lieu de 2× le fichier), file
 d'envoi et Retry-After 429 conservés.
 
+### 9.38 — recherche sur le PRINCIPAL d'abord + fin des cascades de flood
+
+- Terrain (owner) : « recherche à la main → *catalogue illisible* » alors
+  que Trends/Random marchent — le cache de résolution portait un domaine
+  **coquille** (200, 9659 o, zéro lien catalogue) servi 24 h ;
+- **la sonde du résolveur valide maintenant le CONTENU** : un domaine final
+  sans AUCUN lien `/catalogue/` n'est jamais mis en cache (le principal est
+  servi et la résolution sera retentée) ;
+- **la recherche demande `.tv` DIRECTEMENT en premier** (comme Trends) —
+  la résolution dynamique n'est plus qu'un secours ;
+- **éditions sous budget** (terrain : ~70 « Telegram flood
+  (editMessageText) » d'affilée) : gel des éditions pendant le
+  `retry_after` annoncé + espacement minimal 300 ms ; une édition gelée ne
+  déclenche JAMAIS un sendMessage de secours — le débit reste aux liens et
+  aux réponses.
+
 ### 9.32 — Favoris, historique, profil, Download Manager 2.0
 
 - **⭐ Favoris** : bouton sur chaque fiche (indépendant des suivis), liste

@@ -21,7 +21,7 @@
 
 import { isExactAnimeMatch } from "../utils/quickAnimeParser.js";
 import axios from "axios";
-import { ensureSamaOrigin, isOfficialSamaHost } from "./samaOrigin.js";
+import { ensureSamaOrigin, isOfficialSamaHost, normalizeSamaOrigin, samaPrimaryOrigin } from "./samaOrigin.js";
 import { completeVoiranimeFranchises, voiranimeSearch } from "./voiranimeClient.js";
 import { jetanimesSearch } from "./jetanimesClient.js";
 import { animeProxyOptions } from "./scrapingProxy.js";
@@ -535,16 +535,28 @@ async function getSamaCatalog(samaBase: string): Promise<SamaCatalogEntry[]> {
 }
 
 async function searchAnimeSama(query: string): Promise<SourceSearchResult[]> {
-  // 9.19h : origine dynamique — anime-sama déménage ; le lanceur
-  // anime-sama.pw connaît le domaine courant (repli : principal .tv).
-  const samaBase = await ensureSamaOrigin();
-  // 9.36 (terrain 13/12) : l'endpoint historique de recherche (template-php/
-  // defaut/fetch.php) est MORT sur le domaine principal (HTTP 500, vérifié) —
-  // la recherche lit désormais la page /catalogue/ RÉELLE et filtre
-  // localement (titres, slugs, types et langues de la page).
-  const entries = await getSamaCatalog(samaBase);
-  if (entries.length === 0) return []; // cause déjà loggée honnêtement
-  return searchSamaCatalog(entries, query);
+  // 9.38 (terrain 13/12 : « catalogue : 200 mais 0 fiche (9659 o) » →
+  // « Recherche impossible » alors que Trends marche) : le PRINCIPAL (.tv)
+  // est demandé DIRECTEMENT EN PREMIER, comme les trends — le cache de
+  // résolution pouvait encore porter un domaine coquille (200 sans aucun
+  // lien catalogue). La résolution dynamique reste en SECOURS.
+  const primary = samaPrimaryOrigin();
+  const bases: string[] = [primary];
+  const resolved = normalizeSamaOrigin(await ensureSamaOrigin());
+  if (resolved && resolved !== primary) bases.push(resolved);
+  let lastError: unknown = null;
+  for (const samaBase of bases) {
+    try {
+      // 9.36 : l'endpoint historique de recherche (template-php/defaut/
+      // fetch.php) est MORT sur le domaine principal (HTTP 500, vérifié) —
+      // la recherche lit la page /catalogue/ RÉELLE et filtre localement.
+      const entries = await getSamaCatalog(samaBase);
+      if (entries.length > 0) return searchSamaCatalog(entries, query);
+    } catch (e) {
+      lastError = e; // essai suivant ; échec final → erreur honnête
+    }
+  }
+  throw (lastError instanceof Error ? lastError : new Error("catalogue indisponible"));
 }
 
 /**
