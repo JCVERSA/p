@@ -818,12 +818,12 @@ async function runPurge(chatId: number, chat: NvChatSession, messageId: number):
 // ─────────────────────────────────────────────────────────────────────────────
 
 const BOT_COMMANDS: { command: string; description: string }[] = [
-  { command: "start", description: "🏠 Menu principal" },
-  { command: "aide", description: "ℹ️ Comment utiliser nv" },
-  { command: "etat", description: "📥 File, liens actifs, disque" },
-  { command: "purge", description: "🧹 Vider téléchargements et liens" },
-  { command: "annuler", description: "✖️ Annuler la recherche en cours" },
-  { command: "ping", description: "🏓 Test" },
+  { command: "start", description: "◆ Menu principal" },
+  { command: "aide", description: "◆ Mode d'emploi" },
+  { command: "etat", description: "◆ File, liens, disque" },
+  { command: "purge", description: "◆ Vider le coffre et les liens" },
+  { command: "annuler", description: "◆ Annuler la recherche en cours" },
+  { command: "ping", description: "◆ Test" },
 ];
 
 async function handleMessage(chatId: number, text: string): Promise<void> {
