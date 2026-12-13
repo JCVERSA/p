@@ -11,6 +11,8 @@ export interface TgButton {
   text: string;
   callback_data?: string;
   url?: string;
+  /** 9.27 (phase 6) : bouton « passer en inline » — pré-remplit @bot dans la saisie. */
+  switch_inline_query?: string;
 }
 
 export interface TgMessage {
@@ -30,6 +32,13 @@ export interface TgUpdate {
   update_id: number;
   message?: TgMessage & { from?: { id: number; first_name?: string; username?: string } };
   callback_query?: TgCallbackQuery;
+  /** 9.27 (phase 6) : requête inline « @nv_bot <query> » dans un chat quelconque. */
+  inline_query?: {
+    id: string;
+    from?: { id: number; first_name?: string; username?: string };
+    query?: string;
+    offset?: string;
+  };
 }
 
 export class TelegramError extends Error {
@@ -106,7 +115,7 @@ export class TelegramApi {
     try {
       const result = await this.call<TgUpdate[]>(
         "getUpdates",
-        { offset: this.offset, timeout: timeoutSec, allowed_updates: ["message", "callback_query"] },
+        { offset: this.offset, timeout: timeoutSec, allowed_updates: ["message", "callback_query", "inline_query"] },
         (timeoutSec + 10) * 1000,
       );
       for (const update of result) this.offset = Math.max(this.offset, update.update_id + 1);
@@ -175,6 +184,35 @@ export class TelegramApi {
       disable_web_page_preview: true,
       reply_markup: markup,
     });
+  }
+
+  /**
+   * 9.27 (phase 6) : VRAI mode Inline Bot API — répond à une requête inline
+   * (résultats affichés dans la zone de saisie de l'utilisateur). Délai court
+   * (10 s max côté Telegram) : l'appelant borne déjà la recherche.
+   */
+  async answerInlineQuery(
+    inlineQueryId: string,
+    results: Record<string, unknown>[],
+    opts?: { next_offset?: string; cache_time?: number },
+  ): Promise<boolean> {
+    try {
+      await this.call(
+        "answerInlineQuery",
+        {
+          inline_query_id: inlineQueryId,
+          results,
+          ...(opts?.next_offset ? { next_offset: opts.next_offset } : {}),
+          cache_time: opts?.cache_time ?? 300,
+        },
+        10_000,
+      );
+      return true;
+    } catch (e: any) {
+      // Requête expirée (l'utilisateur a tapé trop vite) : silencieux.
+      console.warn(`[nv] inline : réponse refusée — ${e?.message || e}`);
+      return false;
+    }
   }
 
   async answerCallbackQuery(callbackQueryId: string, text?: string): Promise<void> {
