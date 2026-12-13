@@ -527,4 +527,29 @@ describe("nv — 9.27 : câblage du VRAI mode Inline", () => {
     expect(botSrc).toContain('subtitle: "En diffusion cette semaine"');
   });
 });
+
+describe("nv — 9.28 : flood Telegram (terrain 13/12 « retry after 11 »)", () => {
+  it("parseRetryAfterMs : délai de Telegram respecté, borné, défaut sûr", async () => {
+    const { parseRetryAfterMs } = await import("../nv/src/tg.js");
+    expect(parseRetryAfterMs("Error: Too Many Requests: retry after 11")).toBe(11_000);
+    expect(parseRetryAfterMs("Too Many Requests: retry after 1")).toBe(1_000);
+    expect(parseRetryAfterMs("retry after 999")).toBe(20_000); // borné haut
+    expect(parseRetryAfterMs("n'importe quoi")).toBe(3_000); // défaut
+    expect(parseRetryAfterMs("")).toBe(3_000);
+  });
+
+  it("file d'envoi + retry 429 + retry de livraison (câblage)", async () => {
+    const tgSrc = fs.readFileSync(path.join(repoRootDir, "nv", "src", "tg.ts"), "utf-8");
+    const botSrc = fs.readFileSync(path.join(repoRootDir, "nv", "src", "bot.ts"), "utf-8");
+    // Tous les ENVOIS passent par la file sérialisée (espacement).
+    expect(tgSrc).toContain("SEND_SPACING_MS");
+    expect(tgSrc).toContain("this.enqueue");
+    // Flood → respect du Retry-Then annoncé + UN seul nouvel essai.
+    expect(tgSrc).toContain("parseRetryAfterMs(e.message)");
+    expect(tgSrc).toContain("e.httpStatus === 429");
+    // Un lien n'est plus perdu : 2 tentatives espacées côté bot.
+    expect(botSrc).toContain("deliverOutcomeOnce");
+    expect(botSrc).toContain("tentative ${attempt}/2");
+  });
+});
 });

@@ -768,8 +768,31 @@ async function startBatch(chatId: number, chat: NvChatSession, quality: string, 
   chat.awaitRange = false;
 }
 
-/** Livraison d'UN épisode : envoyée IMMÉDIATEMENT (le lien arrive dès qu'il est prêt). */
+/**
+ * Livraison d'UN épisode : envoyée IMMÉDIATEMENT (le lien arrive dès qu'il est
+ * prêt). 9.28 (terrain 13/12 : flood Telegram « retry after 11 ») : un
+ * échec d'envoi n'abandonne PLUS le lien — 2 tentatives espacées de 12 s
+ * (la file d'envoi tg.ts espace déjà les messages et respecte le Retry-After).
+ */
 async function deliverOutcome(
+  chatId: number,
+  header: string,
+  messageId: number,
+  outcome: NvEpisodeOutcome,
+): Promise<void> {
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      await deliverOutcomeOnce(chatId, header, messageId, outcome);
+      return;
+    } catch (e: any) {
+      const tag = outcome.kind === "link" || outcome.kind === "fail" ? epTag(outcome.epNum) : "?";
+      log(`livraison ${tag} : tentative ${attempt}/2 échouée — ${String(e?.message || e)}`);
+      if (attempt < 2) await new Promise((r) => setTimeout(r, 12_000));
+    }
+  }
+}
+
+async function deliverOutcomeOnce(
   chatId: number,
   header: string,
   messageId: number,
