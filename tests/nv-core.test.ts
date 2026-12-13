@@ -284,6 +284,27 @@ describe("nv — pipeline pur (portages exacts de novobox.ts)", () => {
     expect(botSrc).toContain("userSearchQuery: query");
   });
 
+  it("9.25 — parcours premium : grille, qualité, lot (câblage, contrat intact)", async () => {
+    const botSrc = fs.readFileSync(path.join(repoRootDir, "nv", "src", "bot.ts"), "utf8");
+    // Grille : contrat 30/page · 5×6 TEL QUEL (cb.ts inchangé).
+    expect(botSrc).toContain("episodeGridRows(total, safePage, chat.selected)");
+    expect(botSrc).toContain("paginationRow(total, safePage)");
+    // Compteur de sélection visible en permanence + action principale violette.
+    expect(botSrc).toContain("🟣 Lancer ${sel}");
+    expect(botSrc).toContain("sélectionné(s)");
+    // Écran qualité : pastilles + honnêteté 9.24 conservée.
+    expect(botSrc).toContain("qualityDot(label)");
+    expect(botSrc).toContain("(seul flux servi)");
+    // Lot : carte dédiée, progression ▰▰▰, récap honnête, épisodes en E07.
+    expect(botSrc).toContain("Lot de ${sel.length} épisodes");
+    expect(botSrc).toContain("${bar(pct)} ${Math.round(pct)} % · ${epTag(epNum)} en cours");
+    expect(botSrc).toContain("lot terminé");
+    expect(botSrc).toContain("Télécharger ${tag}");
+    // L'écran qualité devient confirmation → pas de double lancement.
+    expect(botSrc).toContain("startBatch(chatId, chat, cb.quality, messageId)");
+    expect(botSrc).toContain("Lot lancé — ${sel.length} épisode(s) en file");
+  });
+
   it("nom de fichier : nettoyé et formaté (le VRAI buildEpisodeFilename novabox)", async () => {
     const { nvEpisodeFilename, buildEpisodeFilename } = await import("../nv/src/pipeline.js");
     expect(nvEpisodeFilename("Tougen Anki", "VF", "480P", 1, 21)).toBe("Tougen_Anki_VF_480P_S01_E21.mp4");

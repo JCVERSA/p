@@ -31,7 +31,7 @@ import {
 } from "./delivery.js";
 import { getTempDownload, listTempRecords, touchTempDownload } from "../../src/bot/tempDownloadManager.js";
 import { collectMirrorQualityTracks } from "../../src/bot/services/animeStreamExtractor.js";
-import { NV_MARK, NV_RULE, bar, cut, episodeList, esc, fmtMB, kv, pageSlice, qualityDot } from "./ui.js";
+import { NV_MARK, NV_RULE, bar, cut, episodeList, epTag, esc, fmtMB, kv, pageSlice, qualityDot } from "./ui.js";
 import { fetchAnimePoster } from "./poster.js";
 
 /**
@@ -611,7 +611,7 @@ async function probeRealQualities(
 // Batch : le cœur novabox (delivery.ts) + livraison TÉLÉGRAM immédiate
 // ─────────────────────────────────────────────────────────────────────────────
 
-async function startBatch(chatId: number, chat: NvChatSession, quality: string): Promise<void> {
+async function startBatch(chatId: number, chat: NvChatSession, quality: string, screenMessageId?: number): Promise<void> {
   const novabox = chat.novabox;
   const sel = Array.from(chat.selected).sort((a, b) => a - b);
   if (sel.length === 0 || !novabox || !novabox.episodes || !novabox.selectedSeason) return;
@@ -619,11 +619,23 @@ async function startBatch(chatId: number, chat: NvChatSession, quality: string):
   const seasonTag = `S${(novabox.selectedSeason.name.match(/\d+/)?.[0] ?? "1").padStart(2, "0")}`;
 
   const header =
-    `📦 <b>${truncate(novabox.animeTitle, 40)}</b>\n` +
-    `📖 ${novabox.selectedSeason.name} · ${langFlag(lang)} · ${quality} · ${sel.length} épisode(s)`;
-  const message = await api.sendMessage(chatId, `${header}\n⏳ démarrage…`);
+    `${NV_MARK} <b>${esc(truncate(novabox.animeTitle, 40))}</b>\n` +
+    `📖 ${esc(novabox.selectedSeason.name)} · ${langFlag(lang)} · ${qualityDot(quality)} ${quality} · ${sel.length} ép.`;
+  // Carte de lot : message DÉDIÉ (le parcours garde son écran vivant).
+  const message = await api.sendMessage(chatId, `${header}\n⚫ Lot de ${sel.length} épisodes — ⏳ préparation…`);
   const messageId = message.message_id;
+  // L'écran qualité devient une confirmation (plus de double lancement).
+  if (screenMessageId) {
+    await editScreen(
+      chatId,
+      chat,
+      screenMessageId,
+      `${NV_MARK} ⏳ Lot lancé — ${sel.length} épisode(s) en file.\nLa progression suit sur la carte de lot ; chaque épisode arrive dès qu'il est prêt.`,
+      [[{ text: "📊 Suivre", callback_data: encodeCb({ scope: "status" }) }]],
+    );
+  }
 
+  let delivered = 0;
   const result = await runNvBatch(
     {
       animeTitle: novabox.animeTitle,
@@ -636,11 +648,14 @@ async function startBatch(chatId: number, chat: NvChatSession, quality: string):
     },
     {
       onProgress: (epNum, pct) => {
-        const filled = Math.round(Math.min(100, pct) / 10);
-        const bar = "█".repeat(filled) + "░".repeat(10 - filled);
-        void api.editMessageText(chatId, messageId, `${header}\n⏳ E${String(epNum).padStart(2, "0")} · ${bar} ${Math.round(pct)} %`);
+        void api.editMessageText(
+          chatId,
+          messageId,
+          `${header}\n${bar(pct)} ${Math.round(pct)} % · ${epTag(epNum)} en cours\n✅ ${delivered} livré(s)`,
+        );
       },
       onEpisode: (outcome) => {
+        if (outcome.kind === "link") delivered += 1;
         void deliverOutcome(chatId, header, messageId, outcome);
       },
     },
@@ -649,32 +664,32 @@ async function startBatch(chatId: number, chat: NvChatSession, quality: string):
   if (!result.diskGuard.ok) {
     const advice =
       result.diskGuard.maxFits >= 1
-        ? `💡 Avec l'espace libre actuel, essaie plutôt ${result.diskGuard.maxFits} épisode(s) maximum.`
-        : `💡 Réessaie plus tard, quand de l'espace sera libéré.`;
+        ? `Avec l'espace libre actuel, essaie plutôt ${result.diskGuard.maxFits} épisode(s) maximum.`
+        : `Réessaie plus tard, quand de l'espace sera libéré.`;
     await api.editMessageText(
       chatId,
       messageId,
-      `${header}\n⚠️ Espace disque insuffisant pour ce lot.\n${advice}\n🧹 /purge libère les anciens téléchargements.`,
+      `${header}\n⚠️ Espace disque insuffisant pour ce lot.\n💡 ${advice}\n🧹 /purge libère les anciens téléchargements.`,
     );
     return;
   }
 
   // Récapitulatif final (honnête — comme le récap novabox).
-  const lines: string[] = [header, ""];
-  lines.push(`✅ Livrés : ${result.links.length}/${sel.length}`);
+  const lines: string[] = [`${header} — <b>lot terminé</b>`, ""];
+  lines.push(`✅ Livrés : <b>${result.links.length}/${sel.length}</b>`);
   if (result.qualityLies.length > 0) {
     const lies = result.qualityLies
-      .map((q) => `E${String(q.epNum).padStart(2, "0")} → ${q.real} (${q.sizeMB} Mo)`)
+      .map((q) => `${epTag(q.epNum)} → ${q.real} (${fmtMB(q.sizeMB)})`)
       .join(" · ");
-    lines.push(`⚖️ Qualité réelle (source trompeuse) : ${lies}`);
+    lines.push(`⚖️ Qualité réelle : ${lies}`);
   }
   if (result.deferred.length > 0) {
-    lines.push(`⏸️ Différés : ${result.deferred.map((d) => `E${String(d.epNum).padStart(2, "0")}`).join(", ")} — ${result.deferred[0].reason}`);
+    lines.push(`⏸️ Différés : ${result.deferred.map((d) => epTag(d.epNum)).join(", ")} — ${result.deferred[0].reason}`);
   }
   if (result.failed.length > 0) {
-    lines.push(`❌ Échoués : ${result.failed.map((n) => `E${String(n).padStart(2, "0")}`).join(", ")} — la source les refuse pour le moment.`);
+    lines.push(`❌ Échoués : ${result.failed.map((n) => epTag(n)).join(", ")} — la source les refuse pour le moment.`);
   }
-  lines.push(`🔗 Liens valables 30 min (chaque téléchargement relance le délai).`);
+  lines.push(`🔗 Liens valables 30 min — chaque téléchargement relance le délai.`);
   await api.editMessageText(chatId, messageId, lines.join("\n"));
 
   chat.selected.clear();
@@ -689,13 +704,13 @@ async function deliverOutcome(
   outcome: NvEpisodeOutcome,
 ): Promise<void> {
   if (outcome.kind === "link") {
-    const tag = `E${String(outcome.epNum).padStart(2, "0")}`;
+    const tag = epTag(outcome.epNum);
     const honest = outcome.honestLabel ? `\n⚖️ Qualité réelle : <b>${outcome.honestLabel}</b> (étiquette corrigée)` : "";
-    const prefix = outcome.fromCache ? "⚡ (cache)" : "✅";
+    const prefix = outcome.fromCache ? "⚡" : "✅";
     if (/^https?:\/\//.test(outcome.downloadUrl)) {
       await api.sendMessage(
         chatId,
-        `${prefix} <b>${tag}</b> · ${outcome.sizeMB} Mo · lien 30 min${honest}`,
+        `${prefix} <b>${tag}</b> · ${fmtMB(outcome.sizeMB)} · lien 30 min${honest}`,
         inlineKeyboard([
           [{ text: `⬇️ Télécharger ${tag}`, url: `${outcome.downloadUrl}${outcome.downloadUrl.includes("?") ? "&" : "?"}dl=1` }],
           [{ text: `▶️ Lire ${tag} en ligne`, url: `${outcome.downloadUrl}${outcome.downloadUrl.includes("?") ? "&" : "?"}inline=true` }],
@@ -708,15 +723,15 @@ async function deliverOutcome(
       if (!sent) {
         await api.sendMessage(
           chatId,
-          `⚠️ <b>${tag}</b> prêt (${outcome.sizeMB} Mo) mais sans URL publique : règle NV_PUBLIC_URL pour les liens.`,
+          `⚠️ <b>${tag}</b> prêt (${fmtMB(outcome.sizeMB)}) mais sans URL publique : règle NV_PUBLIC_URL pour les liens.`,
         );
       }
     }
     return;
   }
   if (outcome.kind === "fail") {
-    const tag = `E${String(outcome.epNum).padStart(2, "0")}`;
-    await api.sendMessage(chatId, `❌ <b>${tag}</b> échoué — ${outcome.error}`);
+    const tag = epTag(outcome.epNum);
+    await api.sendMessage(chatId, `❌ <b>${tag}</b> échoué — ${esc(truncate(String(outcome.error), 120))}`);
     return;
   }
   // deferred : déjà compté dans le récap final.
@@ -932,7 +947,7 @@ async function handleCallback(chatId: number, messageId: number, data: string, c
         return;
       case "dl":
         await api.answerCallbackQuery(callbackId, "Lot lancé");
-        await startBatch(chatId, chat, cb.quality);
+        await startBatch(chatId, chat, cb.quality, messageId);
         return;
       case "back":
         await api.answerCallbackQuery(callbackId);
