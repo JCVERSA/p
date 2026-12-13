@@ -909,36 +909,65 @@ async function trySendFile(chatId: number, outcome: { filename: string; download
 // État & purge (coffre novabox)
 // ─────────────────────────────────────────────────────────────────────────────
 
+/**
+ * 9.32 (phase 7) — Download Manager 2.0 : présentation organisée du MOTEUR
+ * novabox (mêmes jobs réels, zéro simulation) : en cours (barre + épisode
+ * courant + file d'attente), terminés, échecs — plus liens/coffre. Pause,
+ * reprise et annulation ne sont pas supportées par le moteur : elles
+ * n'apparaissent pas (le récap de lot porte la RELANCE réelle des échecs).
+ */
 async function showStatus(chatId: number, chat: NvChatSession, messageId?: number): Promise<void> {
   const stats = nvDeliveryStats();
   const jobs = nvRecentJobs();
-  const lines: string[] = [`${NV_MARK} 📥 <b>File &amp; coffre</b>`, ""];
+  const lines: string[] = [`${NV_MARK} 📥 <b>Téléchargements</b>`, ""];
+
   const running = jobs.find((j) => j.status === "downloading" || j.status === "packaging");
   if (running) {
     const done = running.episodes.filter((e) => e.status === "completed").length;
     const pct = Math.round((done / Math.max(1, running.totalEpisodes)) * 100);
-    lines.push(kv("▶️", `<b>${esc(cut(running.animeTitle, 30))}</b> · ${done}/${running.totalEpisodes} ép.`));
-    lines.push(`${bar(pct)} ${pct} %`);
+    const current = running.episodes.find((e) => e.status === "downloading");
+    const queued = running.episodes.filter((e) => e.status === "pending").length;
+    lines.push(`<b>▶️ En cours</b> — ${esc(cut(running.animeTitle, 30))} · ${esc(running.season)}`);
+    lines.push(`${bar(pct)} ${pct} % · ${done}/${running.totalEpisodes} livré(s)`);
+    if (current) lines.push(kv("⏬", `E${current.epNum} en cours · ${current.progressPercent} %`));
+    if (queued > 0) lines.push(kv("⏳", `${queued} épisode(s) en attente`));
   } else {
     lines.push("▶️ Aucun lot en cours");
   }
+
+  const completed = jobs.filter((j) => j.status === "completed").slice(0, 3);
+  if (completed.length > 0) {
+    lines.push("", "<b>✅ Terminés</b>");
+    for (const job of completed) {
+      const size = job.episodes.reduce((acc: number, e: { sizeMB?: number }) => acc + (e.sizeMB ?? 0), 0);
+      lines.push(
+        `• ${esc(cut(job.animeTitle, 26))} · ${esc(job.season)} · ${job.episodes.filter((e) => e.status === "completed").length}/${job.totalEpisodes} ép.${size > 0 ? ` · ${fmtMB(size)}` : ""}`,
+      );
+    }
+  }
+  const failed = jobs.filter((j) => j.status === "failed").slice(0, 3);
+  if (failed.length > 0) {
+    lines.push("", "<b>❌ Échecs</b>");
+    for (const job of failed) {
+      const failedEps = job.episodes.filter((e) => e.status === "failed").length;
+      lines.push(`• ${esc(cut(job.animeTitle, 26))} · ${esc(job.season)} · ${failedEps} échec(s) — ${esc(job.error ?? "source indisponible")}`);
+    }
+    if (chat.retryFailed && chat.retryFailed.episodes.length > 0) {
+      lines.push(`<i>↻ relance possible depuis le récap du lot concerné.</i>`);
+    }
+  }
+
   lines.push("");
   lines.push(kv("🔗", `Liens actifs : <b>${stats.links}</b> · 30 min glissantes`));
   lines.push(kv("💾", `Coffre : <b>${fmtMB(stats.totalMB)}</b>`));
-  if (jobs.length > 0) {
-    lines.push("", "<i>Derniers lots</i>");
-    for (const job of jobs.slice(0, 3)) {
-      const done = job.episodes.filter((e) => e.status === "completed").length;
-      const state = job.status === "completed" ? "✅" : job.status === "failed" ? "❌" : "▶️";
-      lines.push(`${state} ${esc(cut(job.animeTitle, 24))} · ${esc(job.season)} · ${done}/${job.totalEpisodes}`);
-    }
-  }
+
   const rows: TgButton[][] = [
     [{ text: "🔄 Actualiser", callback_data: encodeCb({ scope: "status" }) }],
     [
+      { text: "📚 Bibliothèque", callback_data: encodeCb({ scope: "library" }) },
       { text: "🧹 Purger", callback_data: encodeCb({ scope: "purge" }) },
-      { text: "◆ Menu", callback_data: encodeCb({ scope: "menu" }) },
     ],
+    [{ text: "◆ Menu", callback_data: encodeCb({ scope: "menu" }) }],
   ];
   if (messageId) await editScreen(chatId, chat, messageId, lines.join("\n"), rows);
   else await sendScreen(chatId, chat, lines.join("\n"), rows);

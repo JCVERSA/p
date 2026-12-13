@@ -668,4 +668,20 @@ describe("nv — 9.32 : favoris et historique personnels (pur + persistant)", ()
     expect(botSrc).toContain("aucun bouton simulé");
   });
 });
+
+describe("nv — 9.32 (phase 7) : Download Manager 2.0 (données du MOTEUR réel)", () => {
+  it("écran organisé : en cours + barre, attente, terminés, échecs — zéro simulation", async () => {
+    const botSrc = fs.readFileSync(path.join(repoRootDir, "nv", "src", "bot.ts"), "utf-8");
+    expect(botSrc).toContain("Download Manager 2.0");
+    expect(botSrc).toContain("<b>✅ Terminés</b>");
+    expect(botSrc).toContain("<b>❌ Échecs</b>");
+    expect(botSrc).toContain("en attente");
+    // Les états viennent des jobs novabox (aucun état inventé).
+    expect(botSrc).toContain('j.status === "downloading"');
+    expect(botSrc).toContain('j.status === "failed"');
+    // Pause/reprise/annulation non supportées → pas de boutons simulés.
+    expect(botSrc).not.toContain("⏸ Mettre en pause");
+    expect(botSrc).not.toContain("Annuler le lot");
+  });
+});
 });
