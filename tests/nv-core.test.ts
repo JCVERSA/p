@@ -727,8 +727,11 @@ describe("nv — 9.33c : trends auto-résolution (lanceur refondu + coquille de 
     // même d'essayer .tv. Le principal est maintenant le PREMIER fetch.
     expect(trendsSrc).toContain("samaPrimaryOrigin()");
     expect(trendsSrc).toContain("primaryGot");
-    const iFetch = trendsSrc.indexOf("const primaryGot = await fetchHomeAndExtract(primary);");
-    const iEnsure = trendsSrc.indexOf("await ensureSamaOrigin()");
+    // Ordre mesuré dans le CORPS de fetchTrending (les commentaires
+    // d'en-tête mentionnent aussi ensureSamaOrigin — pas le code).
+    const body = trendsSrc.slice(trendsSrc.indexOf("export async function fetchTrending"));
+    const iFetch = body.indexOf("const primaryGot = await fetchHomeAndExtract(primary);");
+    const iEnsure = body.indexOf("await ensureSamaOrigin()");
     expect(iFetch).toBeGreaterThan(-1);
     expect(iEnsure).toBeGreaterThan(iFetch); // résolution = SECOURS, jamais avant
   });
