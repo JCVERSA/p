@@ -1,4 +1,5 @@
 import { readFileSync } from "fs";
+import { fileURLToPath } from "url";
 import { describe, expect, it } from "vitest";
 import {
   enrichSamaSeasons,
@@ -17,6 +18,12 @@ import {
  * vérité langue. Le fix sonde les sous-chemins frères UNIQUEMENT quand la
  * langue demandée manque du panneau.
  */
+
+/** Chemin ABSOLU — readFileSync relatif dépend du cwd du worker vitest. */
+const novaboxSource = readFileSync(
+  fileURLToPath(new URL("../src/bot/commands/novabox.ts", import.meta.url)),
+  "utf8"
+);
 
 const season = (subPath: string, language: "VF" | "VOSTFR" | null): PolicySeason => ({
   name: subPath.startsWith("saison") ? `Saison ${subPath.replace(/^saison/, "").split("/")[0]}` : subPath,
@@ -170,25 +177,22 @@ describe("9.23 — enrichSamaSeasons (sonde DI, LE cas terrain)", () => {
 
 describe("9.23b — sonde réseau : pacing + retry + logs honnêtes (câblage)", () => {
   it("defaultSamaLanguageProbe : retry unique sur échec non-404 + pacing 350 ms", () => {
-    const src = readFileSync("src/bot/commands/novobox.ts", "utf8");
-    expect(src).toContain("lastSamaLanguageProbeAt");
-    expect(src).toContain("350 - (Date.now() - lastSamaLanguageProbeAt)");
-    expect(src).toContain("result.status !== 404"); // 404 = absence réelle, jamais retentée
+    expect(novaboxSource).toContain("lastSamaLanguageProbeAt");
+    expect(novaboxSource).toContain("350 - (Date.now() - lastSamaLanguageProbeAt)");
+    expect(novaboxSource).toContain("result.status !== 404"); // 404 = absence réelle, jamais retentée
     // Échec suspect → log honnête (jamais de « langue absente » silencieuse).
-    expect(src).toContain("sonde langue : ${url} → ${retried.failure}");
-    expect(src).toContain("200 sans signature");
+    expect(novaboxSource).toContain("(après retry) — saison non ajoutée");
+    expect(novaboxSource).toContain("200 sans signature");
   });
 });
 
 describe("9.23 — câblage (leçon 8.49b : vert localement ≠ câblé en prod)", () => {
   it("wireSessionSeasons (branche as) passe bien par enrichSamaSeasons", () => {
-    const src = readFileSync("src/bot/commands/novabox.ts", "utf8");
-    expect(src).toContain("seasons = await enrichSamaSeasons(seasons, wantLang, chosen.url)");
+    expect(novaboxSource).toContain("seasons = await enrichSamaSeasons(seasons, wantLang, chosen.url)");
   });
 
   it("la sonde n'est pas contournée : sourceSeasons reçoit les saisons enrichies", () => {
-    const src = readFileSync("src/bot/commands/novabox.ts", "utf8");
-    const branch = src.slice(src.indexOf("const parsed = await parseSeasons(chosen.url);"));
+    const branch = novaboxSource.slice(novaboxSource.indexOf("const parsed = await parseSeasons(chosen.url);"));
     expect(branch.indexOf("enrichSamaSeasons")).toBeLessThan(branch.indexOf("session.sourceSeasons = seasons"));
   });
 });
