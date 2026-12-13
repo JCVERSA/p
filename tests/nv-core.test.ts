@@ -721,6 +721,18 @@ describe("nv — 9.33c : trends auto-résolution (lanceur refondu + coquille de 
     expect(trendsSrc).toContain("got.next");
   });
 
+  it("9.35 : le PRINCIPAL .tv est essayé EN PREMIER, directement (pas de résolution lente avant)", async () => {
+    const trendsSrc = fs.readFileSync(path.join(repoRootDir, "nv", "src", "trends.ts"), "utf-8");
+    // Terrain 17:5x : la sonde .si ECONNABORTED faisait perdre ~8 s AVANT
+    // même d'essayer .tv. Le principal est maintenant le PREMIER fetch.
+    expect(trendsSrc).toContain("samaPrimaryOrigin()");
+    expect(trendsSrc).toContain("primaryGot");
+    const iFetch = trendsSrc.indexOf("const primaryGot = await fetchHomeAndExtract(primary);");
+    const iEnsure = trendsSrc.indexOf("await ensureSamaOrigin()");
+    expect(iFetch).toBeGreaterThan(-1);
+    expect(iEnsure).toBeGreaterThan(iFetch); // résolution = SECOURS, jamais avant
+  });
+
   it("coquille 200 : meta refresh, redirection JS et lien officiel → origine suivante", async () => {
     const { extractNextOrigin } = await import("../nv/src/trends.js");
     expect(extractNextOrigin('<meta http-equiv="refresh" content="0; url=https://anime-sama.tv/">', "https://anime-sama.to/")).toBe("https://anime-sama.tv");
