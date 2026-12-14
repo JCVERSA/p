@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ─────────────────────────────────────────────────────────────────
-// moviebox-audit.mjs · v1.1 — audit MovieBox depuis une IP acceptée
+// moviebox-audit.mjs · v1.2 — audit MovieBox depuis une IP acceptée
 // (typiquement votre IP maison : le 403 régional ne s'y produit pas).
 //
 // Implémente EXACTEMENT le protocole client du service
@@ -129,7 +129,7 @@ const wrn = (t) => { WARN++; line(`  ${C.wrn}⚠ ${t}${C.off}`); };
 const inf = (t) => line(`  · ${t}`);
 const flush = () => writeFileSync("moviebox-audit-report.txt", REPORT.join("\n") + "\n");
 
-line(`moviebox-audit.mjs v1.1 — ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC`);
+line(`moviebox-audit.mjs v1.2 — ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC`);
 line(`cible : ${BASE} — éligibilité comme source NV (depuis CETTE machine)`);
 
 // ── 1. Guest login ───────────────────────────────────────────────
@@ -146,7 +146,8 @@ try {
 // ── 2. Couverture animé ──────────────────────────────────────────
 hdr(`2 · Couverture animé (${TITLES.join(", ")})`);
 async function searchAnime(q) {
-  const env = await call("POST", `${BFF}/subject-api/search/v2`, { page: 1, perPage: 40, keyword: q, type: 0 });
+  // perPage 20 MAX en dur côté upstream : LIMIT_EXCEED « Up to 20 » constaté terrain 14/12.
+  const env = await call("POST", `${BFF}/subject-api/search/v2`, { page: 1, perPage: 20, keyword: q, type: 0 });
   const results = env?.data?.results || env?.data?.list || [];
   const subs = [];
   for (const r of results) for (const s of r.subjects || r.items || []) subs.push(s);
