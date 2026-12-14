@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ─────────────────────────────────────────────────────────────────
-// moviebox-audit.mjs · v1.3 — audit MovieBox depuis une IP acceptée
+// moviebox-audit.mjs · v1.4 — audit MovieBox depuis une IP acceptée
 // (typiquement votre IP maison : le 403 régional ne s'y produit pas).
 //
 // Implémente EXACTEMENT le protocole client du service
@@ -99,6 +99,13 @@ async function call(method, pathQuery, body) {
         await login();
         continue;
       }
+      // 5xx : relance unique après 400 ms — le comportement EXACT du service
+      // (client.rs : « upstream 5xx, retrying once »). Sans ça, l'audit compte
+      // comme échec des transitoires que la vraie intégration survit.
+      if (res.status >= 500 && attempt < 2) {
+        await new Promise((r2) => setTimeout(r2, 400));
+        continue;
+      }
       throw new Error(`HTTP ${res.status} ${method} ${pathQuery} : ${text.slice(0, 200)}`);
     }
     if (json && json.code != null && json.code !== 0) {
@@ -129,7 +136,7 @@ const wrn = (t) => { WARN++; line(`  ${C.wrn}⚠ ${t}${C.off}`); };
 const inf = (t) => line(`  · ${t}`);
 const flush = () => writeFileSync("moviebox-audit-report.txt", REPORT.join("\n") + "\n");
 
-line(`moviebox-audit.mjs v1.3 — ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC`);
+line(`moviebox-audit.mjs v1.4 — ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC`);
 line(`cible : ${BASE} — éligibilité comme source NV (depuis CETTE machine)`);
 
 // ── 1. Guest login ───────────────────────────────────────────────
@@ -280,7 +287,7 @@ const firstId = FOUND[firstT];
 const candIds = [firstId, ...(CANDIDATES[firstT] || []).map((x) => String(x.subjectId))].filter((v, i, a) => v && a.indexOf(v) === i);
 let streams = [];
 try { streams = await resolveStreams(candIds); } catch (e) { bad(`résolution des flux : ${e.message.slice(0, 120)}`); }
-const firstStream = streams[0] || null;
+let firstStream = streams[0] || null;
 if (!firstStream) {
   bad(`aucun flux jouable pour « ${firstT} » (filtre anti-leurres : aucun resource.url valide)`);
 } else {
@@ -312,8 +319,29 @@ const NITER = WATCH ? 60 : 5, SLEEP = WATCH ? 60 : 10;
 inf(`${NITER} itérations espacées de ${SLEEP}s (login + recherche + flux)…`);
 let errs = 0;
 for (let i = 1; i <= NITER; i++) {
-  try { await searchAnime("one piece"); } catch { errs++; }
-  if (firstStream) { try { const r = await fetch(firstStream.url, { headers: { range: "bytes=0-1023", "user-agent": UA } }); if (r.status >= 400) errs++; await r.body?.cancel?.().catch(() => {}); } catch { errs++; } }
+  try { await searchAnime("one piece"); }
+  catch (e) { errs++; inf(`  ⚠ itération ${i} — recherche : ${e.message.slice(0, 110)}`); }
+  if (firstStream) {
+    try {
+      const r = await fetch(firstStream.url, { headers: { range: "bytes=0-1023", "user-agent": UA } });
+      if (r.status >= 400) throw new Error(`HTTP ${r.status}`);
+      await r.body?.cancel?.().catch(() => {});
+    } catch (e) {
+      // URL signée possiblement périmée → re-résolution, comme le service
+      // (« signed urls expire in about an hour; re-request to refresh »).
+      let fixed = false;
+      try {
+        const fresh = (await resolveStreams(candIds))[0];
+        if (fresh) {
+          firstStream = fresh;
+          const r2 = await fetch(fresh.url, { headers: { range: "bytes=0-1023", "user-agent": UA } });
+          await r2.body?.cancel?.().catch(() => {});
+          if (r2.status < 400) { fixed = true; inf(`  · itération ${i} — flux rafraîchi (nouvelle URL signée OK)`); }
+        }
+      } catch (e2) { void e2; }
+      if (!fixed) { errs++; inf(`  ⚠ itération ${i} — flux : ${e.message.slice(0, 110)} (refresh échoué aussi)`); }
+    }
+  }
   if (i < NITER) await new Promise((r) => setTimeout(r, SLEEP * 1000));
   if (i % Math.max(1, Math.floor(NITER / 5)) === 0) inf(`  … ${i}/${NITER} (${errs} erreurs)`);
 }
