@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ─────────────────────────────────────────────────────────────────
-// moviebox-audit.mjs · v1.2 — audit MovieBox depuis une IP acceptée
+// moviebox-audit.mjs · v1.3 — audit MovieBox depuis une IP acceptée
 // (typiquement votre IP maison : le 403 régional ne s'y produit pas).
 //
 // Implémente EXACTEMENT le protocole client du service
@@ -129,7 +129,7 @@ const wrn = (t) => { WARN++; line(`  ${C.wrn}⚠ ${t}${C.off}`); };
 const inf = (t) => line(`  · ${t}`);
 const flush = () => writeFileSync("moviebox-audit-report.txt", REPORT.join("\n") + "\n");
 
-line(`moviebox-audit.mjs v1.2 — ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC`);
+line(`moviebox-audit.mjs v1.3 — ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC`);
 line(`cible : ${BASE} — éligibilité comme source NV (depuis CETTE machine)`);
 
 // ── 1. Guest login ───────────────────────────────────────────────
@@ -232,25 +232,32 @@ function playable(u, duration) {
   try { const host = new URL(u).hostname; return !host.includes("macdn.aoneroom.com") && [...HOSTS].some((s) => host === s || host.endsWith("." + s)) && !(duration > 0 && duration < 120); }
   catch { return false; }
 }
+// Chaîne EXACTE de routes.rs real_streams() : first-by-subject → data.ugcVideoId
+// → ugc/video/download → data.items[].resources[] ; repli collection via
+// data.belongToCollection.collectionId → ugc/collection/download-list.
 async function resolveStreams(ids) {
   const out = [];
   for (const id of ids.slice(0, 3)) {
     let items = [];
     let via = "";
+    let ugc = "";
+    let coll = "";
     try {
       const f = await call("GET", `${BFF}/ugc/video/first-by-subject?subjectId=${id}`);
-      const cid = f?.data?.collectionId || f?.data?.collection_id;
-      if (cid) {
-        const dl = await call("GET", `${BFF}/ugc/collection/download-list?collectionId=${cid}&page=1&perPage=20`);
+      const data = f?.data || {};
+      ugc = data.ugcVideoId || "";
+      coll = data.belongToCollection?.collectionId || "";
+      if (ugc && ugc !== "0") {
+        const dl = await call("GET", `${BFF}/ugc/video/download?ugcVideoId=${ugc}`);
         items = dl?.data?.items || [];
-        via = `collection ${cid}`;
+        via = `ugc/video/download (ugc ${ugc})`;
       }
     } catch (e) { void e; }
-    if (!items.length) {
+    if (!items.length && coll) {
       try {
-        const rr = await call("GET", `${BFF}/subject-api/resource?subjectId=${id}&page=1&perPage=20`);
-        items = rr?.data?.list || [];
-        via = "repli subject-api/resource";
+        const dl = await call("GET", `${BFF}/ugc/collection/download-list?collectionId=${coll}&page=1&perPage=20`);
+        items = dl?.data?.items || [];
+        via = `collection ${coll}`;
       } catch (e) { void e; }
     }
     let nRes = 0;
@@ -263,7 +270,8 @@ async function resolveStreams(ids) {
         out.push({ url: rr.url, res: Number(rr.resolutions) || 0, ep: it.epTitle || "", id });
       }
     }
-    inf(`  sujet ${id} : ${items.length} items · ${nRes} ressources · ${nOk} jouables · via ${via || "rien"}`);
+    if (!via) via = "aucune source UGC (sujet sans flux — comportement réel du service)";
+    inf(`  sujet ${id} : ${items.length} items · ${nRes} ressources · ${nOk} jouables · via ${via}`);
   }
   return out.sort((a, b) => b.res - a.res);
 }
