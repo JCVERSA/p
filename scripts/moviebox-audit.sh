@@ -98,10 +98,49 @@ if [ -z "$BASE" ]; then
       fi
     fi
     ok "toolchain Rust : $(rustc --version 2>/dev/null || echo '?')"
+    # Linker C : cargo a besoin de `cc` — constaté VPS nu (build échoué
+    # avec « ToolNotFound: failed to find tool "cc" »).
+    if ! command -v cc >/dev/null 2>&1 && ! command -v gcc >/dev/null 2>&1; then
+      wrn "aucun compilateur C (cc/gcc) — cargo ne peut pas linker."
+      if command -v apt-get >/dev/null 2>&1; then
+        echo "installer build-essential maintenant (~150 Mo) ? [y/N]"
+        read -r -t 30 ans || ans=""
+        if [ "${ans:-n}" = "y" ] || [ "${ans:-n}" = "Y" ]; then
+          if apt-get update -qq && apt-get install -y -qq build-essential >/dev/null 2>&1; then
+            ok "build-essential installé"
+          else
+            bad "échec apt — installe-le à la main : apt-get install -y build-essential"
+            exit 2
+          fi
+        else
+          bad "linker absent, build impossible. Commande : apt-get install -y build-essential"
+          exit 2
+        fi
+      else
+        bad "linker absent et pas d'apt — installe gcc à la main avant de relancer."
+        exit 2
+      fi
+    else
+      ok "linker C présent : $(command -v cc || command -v gcc)"
+    fi
+    # RAM + swap : le build (opt-level 3 + LTO) est gourmand ; sans swap
+    # sur un 1 Go, OOM probable.
     AVAIL=$(awk '/MemAvailable/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 4096)
-    if [ "${AVAIL:-4096}" -lt 1200 ]; then
-      wrn "RAM disponible ~${AVAIL} Mo < 1200 — le build cargo peut OOM."
-      wrn "créer un swap 2G ?  fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile"
+    SWAPS=$(swapon --show --noheadings 2>/dev/null | wc -l)
+    if [ "${AVAIL:-4096}" -lt 1500 ] && [ "${SWAPS:-0}" -eq 0 ] && [ ! -f /swapfile ]; then
+      wrn "RAM ~${AVAIL} Mo et aucun swap — risque d'OOM pendant le build."
+      echo "créer un swap 2G maintenant (fallocate + mkswap + swapon) ? [y/N]"
+      read -r -t 30 ans || ans=""
+      if [ "${ans:-n}" = "y" ] || [ "${ans:-n}" = "Y" ]; then
+        if fallocate -l 2G /swapfile 2>/dev/null || dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none; then
+          chmod 600 /swapfile && mkswap /swapfile >/dev/null 2>&1 && swapon /swapfile \
+            && ok "swap 2G activé" || { wrn "échec swap — le build peut OOM (relance si ça meurt)."; rm -f /swapfile; }
+        else
+          wrn "échec création /swapfile — on tente le build sans swap."
+        fi
+      else
+        wrn "sans swap : build risqué — relance le script si l'étape 1 meurt."
+      fi
     fi
     FREEDF=$(df -Pk /tmp | awk 'NR==2 {print int($4/1024)}')
     [ "${FREEDF:-9999}" -lt 2000 ] && wrn "disque /tmp ~${FREEDF} Mo — le build veut ~2 Go."
