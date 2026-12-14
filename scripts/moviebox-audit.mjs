@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ─────────────────────────────────────────────────────────────────
-// moviebox-audit.mjs · v1.0 — audit MovieBox depuis une IP acceptée
+// moviebox-audit.mjs · v1.1 — audit MovieBox depuis une IP acceptée
 // (typiquement votre IP maison : le 403 régional ne s'y produit pas).
 //
 // Implémente EXACTEMENT le protocole client du service
@@ -23,6 +23,9 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 
+// Champs réels constatés le 14/12 (run terrain) : season-info → data.seasons[].{se, maxEp} ;
+// les animés y sont souvent subjectType=2 (série), pas 8 ; le premier résultat de recherche
+// peut être un live-action Netflix — d'où le scan complet des résultats.
 const TITLES_DEFAULT = "one piece,naruto,attack on titan,jujutsu kaisen,frieren,dan da dan,spy x family,solo leveling";
 const MIN_EPS = { "one piece": 900, naruto: 200, "attack on titan": 20, "jujutsu kaisen": 20, frieren: 20, "dan da dan": 10, "spy x family": 10, "solo leveling": 10 };
 const ALLOWED_HOSTS = ["hakunaymatata.com", "aoneroom.com", "inmoviebox.com", "moviebox.co"];
@@ -126,7 +129,7 @@ const wrn = (t) => { WARN++; line(`  ${C.wrn}⚠ ${t}${C.off}`); };
 const inf = (t) => line(`  · ${t}`);
 const flush = () => writeFileSync("moviebox-audit-report.txt", REPORT.join("\n") + "\n");
 
-line(`moviebox-audit.mjs v1.0 — ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC`);
+line(`moviebox-audit.mjs v1.1 — ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC`);
 line(`cible : ${BASE} — éligibilité comme source NV (depuis CETTE machine)`);
 
 // ── 1. Guest login ───────────────────────────────────────────────
@@ -143,7 +146,7 @@ try {
 // ── 2. Couverture animé ──────────────────────────────────────────
 hdr(`2 · Couverture animé (${TITLES.join(", ")})`);
 async function searchAnime(q) {
-  const env = await call("POST", `${BFF}/subject-api/search/v2`, { page: 1, perPage: 20, keyword: q, type: 0 });
+  const env = await call("POST", `${BFF}/subject-api/search/v2`, { page: 1, perPage: 40, keyword: q, type: 0 });
   const results = env?.data?.results || env?.data?.list || [];
   const subs = [];
   for (const r of results) for (const s of r.subjects || r.items || []) subs.push(s);
@@ -151,10 +154,13 @@ async function searchAnime(q) {
   return subs;
 }
 const FOUND = {};
+const CANDIDATES = {};
 for (const t of TITLES) {
-  let sub;
-  try { sub = (await searchAnime(t)).find((s) => String(s.subjectType) === "8") || (await searchAnime(t))[0]; }
+  let subs;
+  try { subs = await searchAnime(t); }
   catch (e) { bad(`${t} : recherche échouée — ${e.message.slice(0, 120)}`); continue; }
+  CANDIDATES[t] = subs.slice(0, 3);
+  const sub = subs.find((s) => String(s.subjectType) === "8") || subs.find((s) => String(s.subjectType) === "2") || subs[0];
   if (!sub) { bad(`${t} : introuvable`); continue; }
   const id = String(sub.subjectId);
   FOUND[t] = id;
@@ -165,15 +171,15 @@ for (const t of TITLES) {
     let tot = 0; const det = [];
     rows.forEach((s, i) => {
       if (typeof s === "number") { tot += s; return; }
-      const n = Number(s.episodeCount ?? s.episode_count ?? s.episodes ?? s.count ?? 0) || 0;
+      const n = Number(s.maxEp ?? s.episodeCount ?? s.episode_count ?? s.episodes ?? s.count ?? 0) || 0;
       tot += n;
-      if (det.length < 10) det.push(`S${s.season ?? s.seasonNum ?? s.seasonNumber ?? i + 1}:${n}`);
+      if (det.length < 10) det.push(`S${s.se ?? s.season ?? s.seasonNum ?? s.seasonNumber ?? i + 1}:${n}`);
     });
     if (rows.length && tot > 0) {
       ok(`${t} → « ${String(sub.title).slice(0, 40)} » · ${rows.length} saisons · ~${tot} ép. (${det.join(",")})`);
       const low = Object.keys(MIN_EPS).find((k) => t.toLowerCase().includes(k));
       if (low && tot < MIN_EPS[low]) wrn(`${t} : ${tot} ép. < borne indicative ${MIN_EPS[low]} — catalogue possiblement incomplet`);
-      if (String(sub.subjectType) !== "8") wrn(`${t} : subjectType=${sub.subjectType} (pas marqué anime)`);
+      if (!["2", "8"].includes(String(sub.subjectType))) wrn(`${t} : subjectType=${sub.subjectType} (ni série ni anime)`);
     } else {
       wrn(`${t} → « ${sub.title} » trouvé, mais saisons illisibles (réponse : ${JSON.stringify(env).slice(0, 140)})`);
     }
@@ -194,7 +200,11 @@ for (const [t, id] of Object.entries(FOUND)) {
     const denv = await call("GET", `${BFF}/subject-api/dub-info?subjectId=${id}`);
     const dstr = JSON.stringify(denv);
     const dubs = [...dstr.matchAll(/"(?:name|dubName|language|lan)"\s*:\s*"([^"]{1,30})"/g)].map((m) => m[1]);
-    if (FRRE.test(dstr)) { anyDub = 1; inf(`${t} — dubs : FR PRÉSENT (${dubs.slice(0, 8).join(", ") || "…"})`); }
+    if (FRRE.test(dstr)) {
+      anyDub = 1;
+      const frag = (dstr.match(/[^",{}\[\]]*(?:fran[cç]ais|french|vostfr|\bvf\b)[^",{}\[\]]*/i) || ["?"])[0];
+      inf(`${t} — dubs : FR PRÉSENT (${frag.slice(0, 60).trim()})`);
+    }
     else inf(`${t} — dubs : pas de FR (${dubs.slice(0, 8).join(", ") || dstr.slice(0, 120)})`);
   } catch (e) { inf(`${t} — dubs : échec (${e.message.slice(0, 80)})`); }
   try {
@@ -221,28 +231,47 @@ function playable(u, duration) {
   try { const host = new URL(u).hostname; return !host.includes("macdn.aoneroom.com") && [...HOSTS].some((s) => host === s || host.endsWith("." + s)) && !(duration > 0 && duration < 120); }
   catch { return false; }
 }
-async function bestStream(id) {
-  let items = [];
-  try {
-    const f = await call("GET", `${BFF}/ugc/video/first-by-subject?subjectId=${id}`);
-    const cid = f?.data?.collectionId || f?.data?.collection_id;
-    if (cid) {
-      const dl = await call("GET", `${BFF}/ugc/collection/download-list?collectionId=${cid}&page=1&perPage=20`);
-      items = dl?.data?.items || [];
+async function resolveStreams(ids) {
+  const out = [];
+  for (const id of ids.slice(0, 3)) {
+    let items = [];
+    let via = "";
+    try {
+      const f = await call("GET", `${BFF}/ugc/video/first-by-subject?subjectId=${id}`);
+      const cid = f?.data?.collectionId || f?.data?.collection_id;
+      if (cid) {
+        const dl = await call("GET", `${BFF}/ugc/collection/download-list?collectionId=${cid}&page=1&perPage=20`);
+        items = dl?.data?.items || [];
+        via = `collection ${cid}`;
+      }
+    } catch (e) { void e; }
+    if (!items.length) {
+      try {
+        const rr = await call("GET", `${BFF}/subject-api/resource?subjectId=${id}&page=1&perPage=20`);
+        items = rr?.data?.list || [];
+        via = "repli subject-api/resource";
+      } catch (e) { void e; }
     }
-  } catch { /* pas de collection UGC */ }
-  if (!items.length) { try { const r = await call("GET", `${BFF}/subject-api/resource?subjectId=${id}&page=1&perPage=20`); items = r?.data?.list || []; } catch {} }
-  let best = null;
-  for (const it of items) for (const r of it.resources || []) {
-    if (!r.url || !playable(r.url, Number(r.duration))) continue;
-    const res = Number(r.resolutions) || 0;
-    if (!best || res > best.res) best = { url: r.url, res, ep: it.epTitle || "", size: r.size };
+    let nRes = 0;
+    let nOk = 0;
+    for (const it of items) {
+      for (const rr of it.resources || []) {
+        nRes++;
+        if (!rr.url || !playable(rr.url, Number(rr.duration))) continue;
+        nOk++;
+        out.push({ url: rr.url, res: Number(rr.resolutions) || 0, ep: it.epTitle || "", id });
+      }
+    }
+    inf(`  sujet ${id} : ${items.length} items · ${nRes} ressources · ${nOk} jouables · via ${via || "rien"}`);
   }
-  return best;
+  return out.sort((a, b) => b.res - a.res);
 }
-const [firstT, firstId] = Object.entries(FOUND)[0];
-let firstStream = null;
-try { firstStream = await bestStream(firstId); } catch (e) { bad(`résolution du flux : ${e.message.slice(0, 120)}`); }
+const firstT = Object.keys(FOUND)[0];
+const firstId = FOUND[firstT];
+const candIds = [firstId, ...(CANDIDATES[firstT] || []).map((x) => String(x.subjectId))].filter((v, i, a) => v && a.indexOf(v) === i);
+let streams = [];
+try { streams = await resolveStreams(candIds); } catch (e) { bad(`résolution des flux : ${e.message.slice(0, 120)}`); }
+const firstStream = streams[0] || null;
 if (!firstStream) {
   bad(`aucun flux jouable pour « ${firstT} » (filtre anti-leurres : aucun resource.url valide)`);
 } else {
