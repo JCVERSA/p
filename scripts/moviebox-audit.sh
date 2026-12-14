@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────
-# moviebox-audit.sh · v0.3 — audit d'éligibilité MovieBox-api
+# moviebox-audit.sh · v0.4 — audit d'éligibilité MovieBox-api
 # comme source potentielle pour le bot NV.
 #
 # JETABLE et AUTONOME : ne touche NI au dépôt, NI au bot NV, NI à
@@ -14,6 +14,8 @@
 #   bash moviebox-audit.sh --keep             # garde le build (service arrêté)
 #   bash moviebox-audit.sh --base http://127.0.0.1:9119   # service déjà lancé
 #   bash moviebox-audit.sh --no-build          # binaire déjà construit
+#   bash moviebox-audit.sh --proxy socks5h://127.0.0.1:40000  # sortie via relais
+#   (WARP en mode proxy : warp-cli mode proxy && warp-cli connect → 127.0.0.1:40000)
 #
 # ⚠ SÉCURITÉ : le service écoute 0.0.0.0 SANS authentification et
 # avec CORS permissif. Le script prend un port aléatoire, le referme
@@ -23,7 +25,7 @@ set -uo pipefail
 
 TITLES_DEFAULT="one piece,naruto,attack on titan,jujutsu kaisen,frieren,dan da dan,spy x family,solo leveling"
 TITLES="$TITLES_DEFAULT"
-WATCH=0; KEEP=0; BASE=""; NO_BUILD=0
+WATCH=0; KEEP=0; BASE=""; NO_BUILD=0; PROXY=
 PORT=$((20000 + RANDOM % 20000))
 REPORT="$(pwd)/moviebox-audit-report.txt"
 WORK=""; SRV=""
@@ -65,6 +67,7 @@ while [ $# -gt 0 ]; do
     --titles)  TITLES="${2:-$TITLES_DEFAULT}"; shift ;;
     --base)    BASE="${2:-}"; shift ;;
     --port)    PORT="${2:-$PORT}"; shift ;;
+    --proxy)   PROXY="${2:-}"; shift ;;
     *) echo "option inconnue : $1 (voir l'en-tête du script)"; exit 2 ;;
   esac
   shift
@@ -165,7 +168,10 @@ if [ -z "$BASE" ]; then
     ok "binaire existant : $BIN"
   fi
   BIN="$WORK/src/target/release/moviebox-api"
-  PORT=$PORT RUST_LOG=info "$BIN" > "$WORK/svc.log" 2>&1 &
+  PENV=()
+  [ -n "$PROXY" ] && PENV+=(MOVIEBOX_PROXY="$PROXY") && \
+    inf "sortie via proxy : $PROXY (l'API verra l'IP du relais, pas celle du VPS)"
+  env "${PENV[@]}" PORT=$PORT RUST_LOG=info "$BIN" > "$WORK/svc.log" 2>&1 &
   SRV=$!
   inf "PID $SRV — écoute 0.0.0.0:$PORT (SANS auth) — refermé à la fin."
   UP=0
@@ -208,7 +214,9 @@ else
     for b in https://api.aoneroom.com https://api5.aoneroom.com https://api6.aoneroom.com https://api3.aoneroom.com; do
       inf "nouvel essai upstream : MOVIEBOX_BASE=$b"
       kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null
-      MOVIEBOX_BASE="$b" PORT=$PORT RUST_LOG=info "$BIN" >> "$WORK/svc.log" 2>&1 &
+      PENV2=(MOVIEBOX_BASE="$b")
+      [ -n "$PROXY" ] && PENV2+=(MOVIEBOX_PROXY="$PROXY")
+      env "${PENV2[@]}" PORT=$PORT RUST_LOG=info "$BIN" >> "$WORK/svc.log" 2>&1 &
       SRV=$!
       UP=0
       for _ in $(seq 1 30); do
