@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ─────────────────────────────────────────────────────────────────
-# moviebox-audit.sh · v0.1 — audit d'éligibilité MovieBox-api
+# moviebox-audit.sh · v0.3 — audit d'éligibilité MovieBox-api
 # comme source potentielle pour le bot NV.
 #
 # JETABLE et AUTONOME : ne touche NI au dépôt, NI au bot NV, NI à
@@ -71,7 +71,7 @@ while [ $# -gt 0 ]; do
 done
 
 : > "$REPORT"
-log "moviebox-audit v0.1 — $(date -u '+%Y-%m-%d %H:%M UTC')"
+log "moviebox-audit v0.3 — $(date -u '+%Y-%m-%d %H:%M UTC')"
 log "cible : MovieBox-api (IkuzaDev) — éligibilité comme source NV"
 
 # ── 0. Pré-vol ──────────────────────────────────────────────────
@@ -185,15 +185,51 @@ pyurl() { python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[
 hdr "1 · Guest login depuis l'IP de cette machine"
 EGR=$(curl -sS --max-time 15 "$BASE/api/egress" 2>/dev/null || echo "{}")
 inf "egress vu par le service : $(printf '%s' "$EGR" | head -c 200)"
-if curl -sS --max-time 25 "$BASE/api/search?q=$(pyurl 'one piece')&type=0" 2>/dev/null \
-   | python3 -c 'import sys,json
-try: d=json.load(sys.stdin)
-except: sys.exit(1)
-sys.exit(0 if (d.get("ok") is True or str(d.get("code"))=="0") else 1)'; then
+login_ok() {
+  python3 -c 'import sys, json
+try: d = json.loads(sys.argv[1])
+except Exception: sys.exit(1)
+sys.exit(0 if (d.get("ok") is True or str(d.get("code")) == "0") else 1)' "$1" 2>/dev/null
+}
+SEARCH="$BASE/api/search?q=$(pyurl 'one piece')&type=0"
+RAW=$(curl -sS --max-time 30 -w '\n%{http_code}' "$SEARCH" 2>/dev/null || true)
+CODE=${RAW##*$'\n'}; BODY=${RAW%$'\n'*}
+if login_ok "$BODY"; then
   ok "guest login + recherche OK (le BFF accepte cette IP)"
 else
-  bad "recherche refusée — guest login KO depuis cette IP (fin)"
-  exit 1
+  bad "recherche refusée : HTTP ${CODE:-?}"
+  inf "réponse brute : $(printf '%s' "$BODY" | head -c 240)"
+  [ -n "${WORK:-}" ] && [ -f "$WORK/svc.log" ] && \
+    inf "boot log : $(grep -iE 'token|login|error|warn' "$WORK/svc.log" | tail -3 | tr '\n' ' ' | head -c 240)"
+  # Bases upstream alternatives documentées par le README de MovieBox-api.
+  # Le service lit MOVIEBOX_BASE au démarrage → redémarrage requis (pas de rebuild).
+  FOUND_BASE=""
+  if [ -n "${WORK:-}" ] && [ -x "${BIN:-}" ]; then
+    for b in https://api.aoneroom.com https://api5.aoneroom.com https://api6.aoneroom.com https://api3.aoneroom.com; do
+      inf "nouvel essai upstream : MOVIEBOX_BASE=$b"
+      kill "$SRV" 2>/dev/null; wait "$SRV" 2>/dev/null
+      MOVIEBOX_BASE="$b" PORT=$PORT RUST_LOG=info "$BIN" >> "$WORK/svc.log" 2>&1 &
+      SRV=$!
+      UP=0
+      for _ in $(seq 1 30); do
+        curl -sS -o /dev/null --max-time 2 "$BASE/api/health" 2>/dev/null && { UP=1; break; }
+        sleep 1
+      done
+      [ "$UP" = 1 ] || { inf "  pas démarré avec cette base"; continue; }
+      RAW2=$(curl -sS --max-time 30 "$SEARCH" 2>/dev/null || true)
+      if login_ok "$RAW2"; then
+        ok "guest login OK via MOVIEBOX_BASE=$b — l'audit continue sur cette base"
+        FOUND_BASE="$b"
+        break
+      fi
+      inf "  toujours KO : $(printf '%s' "$RAW2" | head -c 160)"
+    done
+  fi
+  if [ -z "$FOUND_BASE" ]; then
+    bad "guest login KO sur toutes les bases — l'upstream MovieBox refuse cette IP ou le protocole a changé."
+    log "→ VERDICT d'office : ROUGE pour cette machine ( même conclusion attendue pour tout client du même upstream )."
+    exit 1
+  fi
 fi
 
 # ── 2. Couverture animé ─────────────────────────────────────────
