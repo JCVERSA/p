@@ -9,32 +9,93 @@
 "use strict";
 (function () {
   if (!window.NVC) return;
+  var NVC = window.NVC;
   var KEY_COLLAPSED = "nv-side-collapsed";
 
   /* Registry des pages (une entrée par page réelle, clé = nom de fichier
      sans extension). Requis = permission OU owner. */
   var PAGES = {
-    "dashboard": { icon: "🛰️", group: 0, title: "Tableau de bord", desc: "État, santé, jobs", perm: "dashboard.overview" },
-    "downloads": { icon: "⬇️", group: 0, title: "Téléchargements", desc: "Suivis et file", perm: "downloads.view" },
-    "links": { icon: "🔗", group: 0, title: "Liens", desc: "Liens générés", perm: "downloads.view" },
-    "users": { icon: "👥", group: 0, title: "Utilisateurs", desc: "Comptes suivis", perm: "users.view" },
-    "metrics": { icon: "📊", group: 0, title: "Métriques", desc: "Statistiques", perm: "dashboard.statistics" },
-    "logs": { icon: "🧾", group: 1, title: "Journal technique", desc: "Flux live du bot", perm: "logs.view" },
-    "audit": { icon: "🛡️", group: 1, title: "Audit", desc: "Journal des actions", perm: "logs.view" },
-    "sessions": { icon: "🔑", group: 2, title: "Sessions", desc: "Sessions actives", owner: true },
-    "logins": { icon: "🕵️", group: 2, title: "Historique connexions", desc: "Filtres + exports", owner: true },
-    "admins": { icon: "🛡️", group: 2, title: "Comptes admin", desc: "Admin Manager", owner: true },
-    "env": { icon: "⚙️", group: 2, title: "Environnement", desc: "Fichier nv/.env", owner: true },
-    "announcements": { icon: "📣", group: 2, title: "Annonces", desc: "Brouillons + envoi", owner: true },
-    "notifications": { icon: "🔔", group: 2, title: "Notifications", desc: "Boîte personnelle", always: true },
-    "backup": { icon: "💾", group: 2, title: "Sauvegarde", desc: "Export / restauration", owner: true },
-    "admin-settings": { icon: "🧰", group: 2, title: "Réglages", desc: "Maintenance + notifs", owner: true },
-    "profile": { icon: "👤", group: 2, title: "Mon profil", desc: "Mot de passe", always: true }
+    dashboard: {
+      icon: "🛰️",
+      group: 0,
+      title: "Tableau de bord",
+      desc: "État, santé, jobs",
+      perm: "dashboard.overview",
+    },
+    downloads: {
+      icon: "⬇️",
+      group: 0,
+      title: "Téléchargements",
+      desc: "Suivis et file",
+      perm: "downloads.view",
+    },
+    links: { icon: "🔗", group: 0, title: "Liens", desc: "Liens générés", perm: "downloads.view" },
+    users: {
+      icon: "👥",
+      group: 0,
+      title: "Utilisateurs",
+      desc: "Comptes suivis",
+      perm: "users.view",
+    },
+    metrics: {
+      icon: "📊",
+      group: 0,
+      title: "Métriques",
+      desc: "Statistiques",
+      perm: "dashboard.statistics",
+    },
+    logs: {
+      icon: "🧾",
+      group: 1,
+      title: "Journal technique",
+      desc: "Flux live du bot",
+      perm: "logs.view",
+    },
+    audit: { icon: "🛡️", group: 1, title: "Audit", desc: "Journal des actions", perm: "logs.view" },
+    sessions: { icon: "🔑", group: 2, title: "Sessions", desc: "Sessions actives", owner: true },
+    logins: {
+      icon: "🕵️",
+      group: 2,
+      title: "Historique connexions",
+      desc: "Filtres + exports",
+      owner: true,
+    },
+    admins: { icon: "🛡️", group: 2, title: "Comptes admin", desc: "Admin Manager", owner: true },
+    env: { icon: "⚙️", group: 2, title: "Environnement", desc: "Fichier nv/.env", owner: true },
+    announcements: {
+      icon: "📣",
+      group: 2,
+      title: "Annonces",
+      desc: "Brouillons + envoi",
+      owner: true,
+    },
+    notifications: {
+      icon: "🔔",
+      group: 2,
+      title: "Notifications",
+      desc: "Boîte personnelle",
+      always: true,
+    },
+    backup: {
+      icon: "💾",
+      group: 2,
+      title: "Sauvegarde",
+      desc: "Export / restauration",
+      owner: true,
+    },
+    "admin-settings": {
+      icon: "🧰",
+      group: 2,
+      title: "Réglages",
+      desc: "Maintenance + notifs",
+      owner: true,
+    },
+    profile: { icon: "👤", group: 2, title: "Mon profil", desc: "Mot de passe", always: true },
   };
   var GROUPS = [
     { title: "Navigation", side: "Pilotage", tiles: "Pilotage" },
     { title: "Journaux", side: "Observation", tiles: "Observation" },
-    { title: "Sécurité & administration", side: "Administration", tiles: "Administration" }
+    { title: "Sécurité & administration", side: "Administration", tiles: "Administration" },
   ];
 
   function pageAllowed(key) {
@@ -74,14 +135,18 @@
     var nav = document.createElement("nav");
     nav.className = "nav";
     GROUPS.forEach(function (g, gi) {
-      var keys = Object.keys(PAGES).filter(function (k) { return PAGES[k].group === gi && pageAllowed(k); });
+      var keys = Object.keys(PAGES).filter(function (k) {
+        return PAGES[k].group === gi && pageAllowed(k);
+      });
       if (!keys.length) return;
       var wrap = document.createElement("div");
       wrap.className = "nav-group";
       var gt = NVC.el("div", "nav-group-title");
       gt.appendChild(NVC.el("span", null, g.side));
       wrap.appendChild(gt);
-      keys.forEach(function (k) { wrap.appendChild(navItem(k)); });
+      keys.forEach(function (k) {
+        wrap.appendChild(navItem(k));
+      });
       nav.appendChild(wrap);
     });
     side.appendChild(nav);
@@ -93,22 +158,28 @@
     who.appendChild(NVC.el("span", null, NVC.isOwner() ? "owner" : "sous-admin"));
     foot.appendChild(who);
     var out = NVC.el("button", "btn sm ghost", "⎋ Déconnexion");
-    out.addEventListener("click", function () { NVC.logout(); });
+    out.addEventListener("click", function () {
+      NVC.logout();
+    });
     foot.appendChild(out);
     side.appendChild(foot);
     return side;
   }
 
-  function buildTopbar(appEl) {
+  function buildTopbar() {
     var top = document.createElement("header");
     top.className = "topbar";
     var burger = NVC.el("button", "burger", "☰");
     burger.setAttribute("aria-label", "Ouvrir la navigation");
-    burger.addEventListener("click", function () { toggleDrawer(true); });
+    burger.addEventListener("click", function () {
+      toggleDrawer(true);
+    });
     top.appendChild(burger);
     var crumb = NVC.el("div", "crumb");
     crumb.appendChild(NVC.el("b", null, "NV Control"));
-    crumb.appendChild(document.createTextNode("  ›  " + (PAGES[window.PAGE] ? PAGES[window.PAGE].title : "")));
+    crumb.appendChild(
+      document.createTextNode("  ›  " + (PAGES[window.PAGE] ? PAGES[window.PAGE].title : "")),
+    );
     top.appendChild(crumb);
     var tr = NVC.el("div", "top-right");
     tr.appendChild(NVC.el("span", "who", NVC.name()));
@@ -133,7 +204,9 @@
     var b = NVC.el("div", "mnt-banner");
     var body = NVC.el("div", "mb-body");
     body.appendChild(NVC.el("b", null, "🧰 Maintenance active"));
-    body.appendChild(NVC.el("div", null, (me.maintenance.message || "Le tableau de bord est en maintenance.")));
+    body.appendChild(
+      NVC.el("div", null, me.maintenance.message || "Le tableau de bord est en maintenance."),
+    );
     b.appendChild(body);
     return b;
   }
@@ -153,19 +226,23 @@
     app.className = "app";
 
     /* repliage persisté (desktop) */
-    try { if (localStorage.getItem(KEY_COLLAPSED) === "1") app.classList.add("side-min"); } catch (e) {}
+    try {
+      if (localStorage.getItem(KEY_COLLAPSED) === "1") app.classList.add("side-min");
+    } catch (e) {}
 
     app.appendChild(buildSidebar());
 
     var bd = document.createElement("div");
     bd.className = "backdrop";
     bd.id = "backdrop";
-    bd.addEventListener("click", function () { toggleDrawer(false); });
+    bd.addEventListener("click", function () {
+      toggleDrawer(false);
+    });
     body.appendChild(bd);
 
     var main = document.createElement("main");
     main.className = "main";
-    var top = buildTopbar(app);
+    var top = buildTopbar();
     main.appendChild(top);
 
     /* bouton de repliage (desktop) dans la topbar */
@@ -175,7 +252,9 @@
       col.title = "Replier / déplier la navigation";
       col.addEventListener("click", function () {
         var min = app.classList.toggle("side-min");
-        try { localStorage.setItem(KEY_COLLAPSED, min ? "1" : "0"); } catch (e) {}
+        try {
+          localStorage.setItem(KEY_COLLAPSED, min ? "1" : "0");
+        } catch (e) {}
       });
       tr.appendChild(col);
     }
@@ -210,7 +289,13 @@
       host.textContent = "";
       var c = NVC.el("div", "card");
       c.appendChild(NVC.el("h2", null, "🔒 Accès refusé"));
-      c.appendChild(NVC.el("p", "dim", "Ce module n'est pas autorisé pour ce compte. Le serveur bloque de toute façon chaque requête API correspondante."));
+      c.appendChild(
+        NVC.el(
+          "p",
+          "dim",
+          "Ce module n'est pas autorisé pour ce compte. Le serveur bloque de toute façon chaque requête API correspondante.",
+        ),
+      );
       host.appendChild(c);
       return false;
     }
@@ -218,7 +303,11 @@
   }
 
   window.NVCHROME = {
-    PAGES: PAGES, GROUPS: GROUPS, pageAllowed: pageAllowed,
-    mount: mount, guard: guard, toggleDrawer: toggleDrawer
+    PAGES: PAGES,
+    GROUPS: GROUPS,
+    pageAllowed: pageAllowed,
+    mount: mount,
+    guard: guard,
+    toggleDrawer: toggleDrawer,
   };
 })();
